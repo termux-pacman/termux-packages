@@ -36,4 +36,3 @@ termux_step_post_make_install() {
 		complete -o nospace -C "${TERMUX_PREFIX}/bin/tofu" tofu
 	EOF
 }
-
