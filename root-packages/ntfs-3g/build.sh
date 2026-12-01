@@ -29,4 +29,3 @@ termux_step_make_install() {
 		sbindir="/bin" \
 		includedir="/include"
 }
-
