@@ -26,3 +26,4 @@ termux_step_make_install() {
 	EOF
 	chmod 755 "$TERMUX_PREFIX/bin/flaresolverr"
 }
+

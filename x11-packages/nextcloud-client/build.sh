@@ -25,3 +25,4 @@ termux_step_pre_configure() {
 		export PATH="${HOSTBUILD_ROOTFS}/usr/bin:$PATH"
 	fi
 }
+

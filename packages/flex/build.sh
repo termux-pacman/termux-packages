@@ -38,3 +38,4 @@ termux_step_pre_configure() {
 		TERMUX_PKG_EXTRA_MAKE_ARGS+=" m4=$(command -v m4)"
 	fi
 }
+
