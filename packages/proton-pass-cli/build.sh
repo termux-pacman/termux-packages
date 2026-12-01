@@ -46,4 +46,3 @@ termux_step_make() {
 termux_step_make_install() {
 	install -Dm755 "target/${CARGO_TARGET_NAME}/release/pass-cli" "$TERMUX_PREFIX/bin/pass-cli"
 }
-
