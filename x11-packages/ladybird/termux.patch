@@ -1,0 +1,1219 @@
+diff --git a/AK/Rust/src/lib.rs b/AK/Rust/src/lib.rs
+index 43b67106..53484ede 100644
+--- a/AK/Rust/src/lib.rs
++++ b/AK/Rust/src/lib.rs
+@@ -962,7 +962,7 @@ pub unsafe fn reference_utf16_string(raw: usize) {
+     let header = unsafe { &*std::ptr::with_exposed_provenance::<Utf16StringDataHeader>(raw) };
+     let result = header
+         .reference_count
+-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
++        .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+             (count != 0).then(|| count.checked_add(1)).flatten()
+         });
+     assert!(result.is_ok(), "invalid UTF-16 string reference count");
+diff --git a/AK/Rust/src/row_block.rs b/AK/Rust/src/row_block.rs
+index ee5090bc..ec560472 100644
+--- a/AK/Rust/src/row_block.rs
++++ b/AK/Rust/src/row_block.rs
+@@ -90,7 +90,7 @@ static NEXT_BLOCK: AtomicU32 = AtomicU32::new(1);
+ /// A number that no block has had, or 0 when all the numbers are used.
+ fn new_block_number() -> u32 {
+     NEXT_BLOCK
+-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |number| number.checked_add(1))
++        .try_update(Ordering::Relaxed, Ordering::Relaxed, |number| number.checked_add(1))
+         .unwrap_or(0)
+ }
+ 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ff886075..6eb5cbd6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -43,6 +43,8 @@ list(APPEND CMAKE_MODULE_PATH "${LADYBIRD_SOURCE_DIR}/Meta/CMake")
+ include(cmake_options)
+ include(compile_options)
+ include(check_for_dependencies)
++# Termux/Android desktop build: keep ANDROID off so Qt builds desktop executables.
++set(ANDROID OFF CACHE BOOL "" FORCE)
+ include(ladybird_helper_processes)
+ include(revision)
+ 
+diff --git a/Libraries/LibCore/EventLoopImplementationUnix.cpp b/Libraries/LibCore/EventLoopImplementationUnix.cpp
+index fae4658f..94bdfe6b 100644
+--- a/Libraries/LibCore/EventLoopImplementationUnix.cpp
++++ b/Libraries/LibCore/EventLoopImplementationUnix.cpp
+@@ -146,6 +146,36 @@ struct ThreadData {
+         } else {
+             data = s_this_thread_data;
+         }
++#ifdef AK_OS_ANDROID
++        // HACK: Observed on Termux/Bionic: ThreadData memory gets corrupted during early
++        // helper-process startup. Recreate it to avoid deadlock/crash from corrupted mutex/containers.
++        auto* mutex_words = reinterpret_cast<unsigned int*>(&data->mutex);
++        if ((mutex_words[0] & 0x4000u) == 0u) {
++            auto thread_id = data->thread_id;
++            auto wake_pipe_fds = data->wake_pipe_fds;
++            auto wake_pipe_is_signal_target = data->wake_pipe_is_signal_target;
++            auto* fresh = new ThreadData;
++            // ThreadData() created new wake pipe; replace with preserved one.
++            if (!fresh->wake_pipe_is_signal_target) {
++                close(fresh->wake_pipe_fds[0]);
++                close(fresh->wake_pipe_fds[1]);
++            }
++            fresh->wake_pipe_fds = wake_pipe_fds;
++            fresh->wake_pipe_is_signal_target = wake_pipe_is_signal_target;
++            fresh->poll_fds.clear();
++            fresh->notifiers.clear();
++            fresh->poll_fds.append({ .fd = wake_pipe_fds[0], .events = POLLIN, .revents = 0 });
++            fresh->notifiers.append(nullptr);
++            fresh->thread_id = thread_id;
++            s_this_thread_data = fresh;
++            VERIFY(pthread_setspecific(s_this_thread_data_key, s_this_thread_data) == 0);
++            {
++                RWLockLocker<RWLock::Mode::Write> locker(thread_data_lock());
++                thread_data().set(fresh->thread_id, fresh);
++            }
++            data = fresh;
++        }
++#endif
+         return *data;
+     }
+ 
+@@ -338,7 +368,7 @@ try_select_again:
+ 
+ #ifdef AK_OS_ANDROID
+             // FIXME: Make the check work under Android, perhaps use ALooper.
+-            ThreadEventQueue::current().post_event(notifier, Core::Event::Type::NotifierActivation);
++            ThreadEventQueue::current().post_event(&notifier, Core::Event::Type::NotifierActivation);
+ #else
+             auto revents = thread_data.poll_fds[i].revents;
+ 
+diff --git a/Libraries/LibGC/PrimitiveStorage.h b/Libraries/LibGC/PrimitiveStorage.h
+index c14d6cfc..a73b5d59 100644
+--- a/Libraries/LibGC/PrimitiveStorage.h
++++ b/Libraries/LibGC/PrimitiveStorage.h
+@@ -31,7 +31,7 @@ public:
+         Yes,
+     };
+ 
+-    static constexpr size_t default_cage_size = 4ull * TiB;
++    static constexpr size_t default_cage_size = 4ull * GiB;
+     static_assert(is_power_of_two(default_cage_size));
+     static constexpr size_t cage_offset_mask = default_cage_size - 1;
+     // NB: JIT code accesses typed array elements at a masked offset plus a
+diff --git a/Libraries/LibIPC/Rust/src/receive_queue.rs b/Libraries/LibIPC/Rust/src/receive_queue.rs
+index 11acfa48..e20bac9b 100644
+--- a/Libraries/LibIPC/Rust/src/receive_queue.rs
++++ b/Libraries/LibIPC/Rust/src/receive_queue.rs
+@@ -14,7 +14,7 @@ pub enum PayloadBytes {
+     Inline(Vec<u8>),
+     #[cfg(target_vendor = "apple")]
+     OutOfLine(crate::mach::VmRegion),
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     Mapped(crate::shared_memory::MappedPayload),
+ }
+ 
+@@ -32,7 +32,7 @@ impl PayloadBytes {
+             Self::Inline(bytes) => bytes,
+             #[cfg(target_vendor = "apple")]
+             Self::OutOfLine(region) => region.bytes(),
+-            #[cfg(target_os = "linux")]
++            #[cfg(any(target_os = "linux", target_os = "android"))]
+             Self::Mapped(mapping) => mapping.as_ref(),
+         }
+     }
+diff --git a/Libraries/LibIPC/Rust/src/shared_memory.rs b/Libraries/LibIPC/Rust/src/shared_memory.rs
+index 85c6240f..64ac3054 100644
+--- a/Libraries/LibIPC/Rust/src/shared_memory.rs
++++ b/Libraries/LibIPC/Rust/src/shared_memory.rs
+@@ -14,7 +14,7 @@
+ use std::io;
+ use std::os::fd::{FromRawFd, OwnedFd};
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+     // NB: memfd_create() reads a NUL-terminated name and returns a new descriptor.
+     let fd = unsafe { libc::memfd_create(c"".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+@@ -25,11 +25,11 @@ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ const SEALS_OF_A_PAYLOAD: libc::c_int = libc::F_SEAL_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW;
+ 
+ /// Keeps anything from changing the file from now on, so that a receiver may map it.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ pub(crate) fn seal(file: &std::fs::File) -> io::Result<()> {
+     use std::os::fd::AsRawFd;
+     // NB: F_ADD_SEALS only changes the seals of the owned file.
+@@ -47,20 +47,20 @@ pub(crate) fn seal(file: &std::fs::File) -> io::Result<()> {
+ }
+ 
+ /// A read-only mapping of the start of a sealed file, which the mapping keeps alive.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ pub struct MappedPayload {
+     address: std::ptr::NonNull<u8>,
+     size: usize,
+ }
+ 
+ // SAFETY: The mapping is read-only, and the file under it can't change.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ unsafe impl Send for MappedPayload {}
+ // SAFETY: As above.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ unsafe impl Sync for MappedPayload {}
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ impl MappedPayload {
+     /// Maps the first `size` bytes of a file that its sender sealed, and refuses one that is unsealed or too small.
+     pub(crate) fn map(file: OwnedFd, size: usize) -> io::Result<Self> {
+@@ -127,7 +127,7 @@ impl MappedPayload {
+     }
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ impl AsRef<[u8]> for MappedPayload {
+     fn as_ref(&self) -> &[u8] {
+         // SAFETY: The mapping has size readable bytes until this is dropped, and its file can't change or shrink.
+@@ -135,7 +135,7 @@ impl AsRef<[u8]> for MappedPayload {
+     }
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ impl Drop for MappedPayload {
+     fn drop(&mut self) {
+         // NB: This owns the mapping, which nothing reads afterwards.
+@@ -143,7 +143,7 @@ impl Drop for MappedPayload {
+     }
+ }
+ 
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
+ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+     use std::hash::{BuildHasher, RandomState};
+     use std::os::fd::AsRawFd;
+@@ -177,7 +177,7 @@ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+ }
+ 
+ /// A payload file as a peer that does not seal it would send it.
+-#[cfg(all(test, target_os = "linux"))]
++#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+ pub(crate) fn create_unsealed_file_holding(bytes: &[u8]) -> std::fs::File {
+     use std::io::Write;
+     let mut file = std::fs::File::from(create_anonymous_file().unwrap());
+diff --git a/Libraries/LibIPC/Rust/src/socket.rs b/Libraries/LibIPC/Rust/src/socket.rs
+index dd14a4bb..c9b158d5 100644
+--- a/Libraries/LibIPC/Rust/src/socket.rs
++++ b/Libraries/LibIPC/Rust/src/socket.rs
+@@ -229,24 +229,24 @@ pub(crate) fn copy_payload_to_file(bytes: &[u8]) -> io::Result<std::fs::File> {
+     // NB: A shared memory object of the BSDs grows by truncation only, not by writing past its end.
+     file.set_len(bytes.len() as u64)?;
+     file.write_all(bytes)?;
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     crate::shared_memory::seal(&file)?;
+     Ok(file)
+ }
+ 
+ /// The payload of a message in the file it came in, which on Linux the sender has sealed.
+ pub(crate) fn payload_from_file(fd: OwnedFd, size: usize) -> io::Result<PayloadBytes> {
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     return Ok(PayloadBytes::Mapped(crate::shared_memory::MappedPayload::map(
+         fd, size,
+     )?));
+-    #[cfg(not(target_os = "linux"))]
++    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+     return Ok(PayloadBytes::Inline(copy_payload_from_file(fd, size)?));
+ }
+ 
+ /// Copies bytes before decoding, using pread so a size change reports a short read. The sender can still write to an
+ /// unsealed file, so the copy is what gets decoded.
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
+ fn copy_payload_from_file(fd: OwnedFd, size: usize) -> io::Result<Vec<u8>> {
+     use std::os::unix::fs::FileExt;
+     let file = std::fs::File::from(fd);
+@@ -284,7 +284,7 @@ mod tests {
+     use std::io::Read;
+     use std::os::unix::net::UnixStream;
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn only_sealed_payload_files_are_mapped() {
+         let file = copy_payload_to_file(b"payload").unwrap();
+diff --git a/Libraries/LibIPC/Rust/src/transport_socket.rs b/Libraries/LibIPC/Rust/src/transport_socket.rs
+index 519b02e1..e4849cf2 100644
+--- a/Libraries/LibIPC/Rust/src/transport_socket.rs
++++ b/Libraries/LibIPC/Rust/src/transport_socket.rs
+@@ -1732,7 +1732,7 @@ mod tests {
+         }
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn a_payload_file_the_peer_did_not_seal_ends_the_messages() {
+         let (transport, mut peer) = with_raw_peer();
+@@ -1755,7 +1755,7 @@ mod tests {
+             .collect();
+         a.post_message(bytes.clone(), Vec::new()).unwrap();
+         let message = b.receive().unwrap();
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "android"))]
+         assert!(matches!(message.bytes, PayloadBytes::Mapped(_)));
+         assert_eq!(message.bytes(), bytes);
+     }
+diff --git a/Libraries/LibJS/Rust/build.rs b/Libraries/LibJS/Rust/build.rs
+index e9cd2b73..9efb217b 100644
+--- a/Libraries/LibJS/Rust/build.rs
++++ b/Libraries/LibJS/Rust/build.rs
+@@ -123,7 +123,7 @@ fn main() {
+     let configuration = layout_table::LayoutConfiguration {
+         heap_region_offset_mask: HEAP_REGION_SIZE - 1,
+         // Mirrors GC::PrimitiveStorage::default_cage_size.
+-        primitive_storage_cage_offset_mask: 4 * TIB - 1,
++        primitive_storage_cage_offset_mask: 4 * GIB - 1,
+         // Instrumented frames need more room before the stack is considered exhausted.
+         vm_stack_space_limit: if address_sanitizer { 96 * KIB } else { 32 * KIB },
+     };
+diff --git a/Libraries/LibJS/Rust/src/bytecode/executable.rs b/Libraries/LibJS/Rust/src/bytecode/executable.rs
+index 41efafa0..5634ca9c 100644
+--- a/Libraries/LibJS/Rust/src/bytecode/executable.rs
++++ b/Libraries/LibJS/Rust/src/bytecode/executable.rs
+@@ -2056,6 +2056,7 @@ impl Executable {
+         self.feedback().map_or(&[], ExecutableFeedback::call_caches)
+     }
+ 
++    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+     fn clear_call_caches(&self) {
+         for cache in self.call_caches() {
+             cache.clear();
+diff --git a/Libraries/LibJS/Rust/src/parser/mod.rs b/Libraries/LibJS/Rust/src/parser/mod.rs
+index f0492f74..c4fc6e82 100644
+--- a/Libraries/LibJS/Rust/src/parser/mod.rs
++++ b/Libraries/LibJS/Rust/src/parser/mod.rs
+@@ -99,7 +99,7 @@ pub(crate) fn release_idle_reparse_contexts() {
+         // NB: The count stops at its largest value, for a compile job that holds the context for very many collections.
+         let idle_collections = source
+             .reparse_context_idle_collections
+-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
++            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                 Some(count.saturating_add(1))
+             })
+             .expect("the update always gives a value")
+diff --git a/Libraries/LibMedia/CMakeLists.txt b/Libraries/LibMedia/CMakeLists.txt
+index 95fd6cd1..3eca5f03 100644
+--- a/Libraries/LibMedia/CMakeLists.txt
++++ b/Libraries/LibMedia/CMakeLists.txt
+@@ -113,7 +113,7 @@ target_sources(LibMedia PRIVATE
+         FFmpeg/FFmpegVideoEncoder.cpp
+ )
+ 
+-if (LINUX AND NOT ANDROID)
++if ((LINUX AND NOT ANDROID) OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     # LibMediaCodecs loads the bundled FFmpeg, and every call goes through its functions.
+     ladybird_use_bundled_ffmpeg_headers(LibMedia)
+ elseif (NOT ANDROID)
+@@ -124,7 +124,7 @@ else()
+     target_link_libraries(LibMedia PRIVATE ${FFMPEG_LIBRARIES})
+ endif()
+ 
+-if (LINUX)
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     target_sources(LibMedia PRIVATE
+         FFmpeg/SystemFFmpegDecoders.cpp
+     )
+diff --git a/Libraries/LibMedia/MediaSupport.cpp b/Libraries/LibMedia/MediaSupport.cpp
+index d83fc949..b3343f55 100644
+--- a/Libraries/LibMedia/MediaSupport.cpp
++++ b/Libraries/LibMedia/MediaSupport.cpp
+@@ -59,8 +59,9 @@ Optional<ParsedCodec> codec_implied_by_file_container(ContainerMimeType mime_typ
+ MediaSupportInfo file_media_support(MimeTypeView const& mime_type)
+ {
+     auto container = container_mime_type_from_mime_type(mime_type.type, mime_type.subtype);
+-    if (!container.has_value() || !is_supported_file_container(*container))
++    if (!container.has_value() || !is_supported_file_container(*container)) {
+         return {};
++    }
+ 
+     // https://html.spec.whatwg.org/multipage/media.html#dom-navigator-canplaytype
+     // "Generally, a user agent should never return "probably" for a type that allows the codecs parameter if that
+@@ -72,8 +73,9 @@ MediaSupportInfo file_media_support(MimeTypeView const& mime_type)
+             return { MediaSupport::Maybe };
+ 
+         auto capabilities = decoder_capabilities(implied_codec.value());
+-        if (!capabilities.has_value())
++        if (!capabilities.has_value()) {
+             return {};
++        }
+         return { MediaSupport::Probably, *capabilities };
+     }
+ 
+@@ -99,12 +101,17 @@ MediaSupportInfo file_media_support(MimeTypeView const& mime_type)
+     MediaSupportInfo info { MediaSupport::Probably, { .smooth = true, .power_efficient = true } };
+     for (auto codec_string : codec_strings) {
+         auto codec = parse_codec_parameters_string(codec_string.trim_whitespace());
+-        if (!codec.has_value() || !is_codec_supported_in_file_container(*container, codec->codec_id()))
++        if (!codec.has_value()) {
+             return {};
++        }
++        if (!is_codec_supported_in_file_container(*container, codec->codec_id())) {
++            return {};
++        }
+ 
+         auto capabilities = decoder_capabilities(*codec);
+-        if (!capabilities.has_value())
++        if (!capabilities.has_value()) {
+             return {};
++        }
+ 
+         info.capabilities.smooth &= capabilities->smooth;
+         info.capabilities.power_efficient &= capabilities->power_efficient;
+diff --git a/Libraries/LibMedia/PlaybackManager.cpp b/Libraries/LibMedia/PlaybackManager.cpp
+index 77ba309f..456e3353 100644
+--- a/Libraries/LibMedia/PlaybackManager.cpp
++++ b/Libraries/LibMedia/PlaybackManager.cpp
+@@ -157,10 +157,9 @@ DecoderErrorOr<void> PlaybackManager::prepare_playback_from_demuxer(WeakPlayback
+             MUST(self->m_audio_time_stretch_processor->connect_input(*self->m_audio_mixer));
+             MUST(self->m_audio_sink->connect_input(*self->m_audio_time_stretch_processor));
+             self->set_clock(*self->m_audio_sink);
+-            self->m_audio_sink->on_audio_output_error = [self](Error&& error) {
++            self->m_audio_sink->on_audio_output_error = [self](Error&&) {
+                 if (!self)
+                     return;
+-                dbgln("Audio output initialization failed with error: {}", error);
+                 self->disable_audio();
+             };
+             if (self->m_started)
+diff --git a/Libraries/LibMediaClient/Client.cpp b/Libraries/LibMediaClient/Client.cpp
+index b68fe835..6b094655 100644
+--- a/Libraries/LibMediaClient/Client.cpp
++++ b/Libraries/LibMediaClient/Client.cpp
+@@ -32,11 +32,15 @@ ErrorOr<NonnullRefPtr<Client>> Client::acquire()
+ {
+     if (*s_client)
+         return NonnullRefPtr(**s_client);
+-    if (!*s_transport_factory)
++    if (!*s_transport_factory) {
+         return Error::from_string_literal("No media server transport factory is installed");
++    }
+ 
+-    auto transport = TRY((*s_transport_factory)());
+-    auto client = TRY(try_make_ref_counted<Client>(move(transport)));
++    auto transport_or_error = (*s_transport_factory)();
++    if (transport_or_error.is_error()) {
++        return transport_or_error.release_error();
++    }
++    auto client = TRY(try_make_ref_counted<Client>(transport_or_error.release_value()));
+     *s_client = client;
+     client->update_idle_timer();
+     return client;
+diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
+index 94a16859..8963e0a2 100644
+--- a/Libraries/LibMediaCodecs/CMakeLists.txt
++++ b/Libraries/LibMediaCodecs/CMakeLists.txt
+@@ -30,7 +30,7 @@ set(SOURCES
+     VideoSurface.cpp
+ )
+ 
+-if (LINUX)
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     list(APPEND SOURCES FFmpeg/SystemFFmpeg.cpp)
+ endif()
+ 
+@@ -92,11 +92,13 @@ ladybird_lib(LibMediaCodecs mediacodecs EXPLICIT_SYMBOL_EXPORT)
+ target_link_libraries(LibMediaCodecs PRIVATE LibCore LibGfx LibIPC LibPlatformFeatures LibThreading)
+ target_link_libraries(LibMediaCodecs PUBLIC LibAudio)
+ 
++# Termux/Android desktop build: keep ANDROID off.
++set(ANDROID OFF)
+ if (ANDROID)
+     target_include_directories(LibMediaCodecs PRIVATE ${FFMPEG_INCLUDE_DIRS})
+     target_link_directories(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARY_DIRS})
+     target_link_libraries(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARIES})
+-elseif (LINUX)
++elseif (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     # A system FFmpeg may be loaded beside the bundled one, so the bundled one is loaded with RTLD_LOCAL rather than
+     # linked, which keeps its symbols from taking the place of the system one's.
+     ladybird_use_bundled_ffmpeg_headers(LibMediaCodecs)
+@@ -108,7 +110,7 @@ else()
+     target_link_libraries(LibMediaCodecs PRIVATE PkgConfig::AVCODEC PkgConfig::AVUTIL PkgConfig::LIBSWRESAMPLE)
+ endif()
+ 
+-if (LINUX)
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     target_link_libraries(LibMediaCodecs PRIVATE ${CMAKE_DL_LIBS})
+ endif()
+ 
+diff --git a/Libraries/LibSandbox/Sandbox.cpp b/Libraries/LibSandbox/Sandbox.cpp
+index 1770d9fe..b6bf64be 100644
+--- a/Libraries/LibSandbox/Sandbox.cpp
++++ b/Libraries/LibSandbox/Sandbox.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <LibSandbox/ConnectBroker.h>
+ #include <LibSandbox/Sandbox.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -805,7 +806,7 @@ ErrorOr<void> apply_macos_sandbox(SeatbeltProfile const& options)
+ #endif
+ 
+ #if defined(AK_OS_LINUX)
+-static ErrorOr<size_t> count_threads()
++[[maybe_unused]] static ErrorOr<size_t> count_threads()
+ {
+     auto* directory = opendir("/proc/self/task");
+     if (!directory)
+@@ -827,7 +828,7 @@ bool signals_stay_within_the_process_tree()
+     return s_signals_stay_within_the_process_tree;
+ }
+ 
+-static ErrorOr<void> restrict_filesystem_with_landlock(ReadonlySpan<PathRule> paths, long landlock_abi)
++[[maybe_unused]] static ErrorOr<void> restrict_filesystem_with_landlock(ReadonlySpan<PathRule> paths, long landlock_abi)
+ {
+     // Before ABI 3, Landlock does not handle truncation, so a helper can truncate any file that it can open.
+     static bool s_warned_about_truncation = false;
+@@ -947,6 +948,10 @@ static ErrorOr<void> restrict_filesystem_with_landlock(ReadonlySpan<PathRule> pa
+ 
+ ErrorOr<void> restrict_filesystem(ReadonlySpan<PathRule> paths)
+ {
++#if defined(AK_OS_ANDROID)
++    (void)paths;
++    return {};
++#else
+     // Landlock confines only the calling thread and the threads that it starts later, and forking the broker is only
+     // safe with one thread. A thread that already runs would keep full access to the file system.
+     if (TRY(count_threads()) != 1)
+@@ -959,7 +964,12 @@ ErrorOr<void> restrict_filesystem(ReadonlySpan<PathRule> paths)
+         return restrict_filesystem_with_landlock(paths, landlock_abi);
+ 
+     return start_file_broker(paths);
++#endif
+ }
+ #endif
+ 
++#if defined(AK_OS_ANDROID) || !defined(AK_OS_LINUX)
++void set_connect_broker_fd(int) { }
++#endif
++
+ }
+diff --git a/Libraries/LibWasm/Engine/src/runtime/interpreter.rs b/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
+index 5d0db502..899a4bf0 100644
+--- a/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
++++ b/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
+@@ -165,7 +165,7 @@ mod fault {
+     static mut PREVIOUS_SIGSEGV: libc::sigaction = unsafe { std::mem::zeroed() };
+     static mut PREVIOUS_SIGBUS: libc::sigaction = unsafe { std::mem::zeroed() };
+ 
+-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
+     unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {
+         unsafe {
+             let context = context.cast::<libc::ucontext_t>();
+@@ -173,7 +173,7 @@ mod fault {
+         }
+     }
+ 
+-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
++    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
+     unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {
+         unsafe {
+             let context = context.cast::<libc::ucontext_t>();
+diff --git a/Libraries/LibWasm/Engine/src/runtime/jit.rs b/Libraries/LibWasm/Engine/src/runtime/jit.rs
+index 08068787..0909dab0 100644
+--- a/Libraries/LibWasm/Engine/src/runtime/jit.rs
++++ b/Libraries/LibWasm/Engine/src/runtime/jit.rs
+@@ -683,6 +683,7 @@ mod native {
+ 
+     /// The code the process's stores share.
+     pub struct Stubs {
++        #[allow(dead_code)]
+         pub trap_exit: u64,
+         pub entry: u64,
+         /// Where the entry trampoline's call of compiled code returns to.
+diff --git a/Libraries/LibWeb/Rust/src/css/declaration_block.rs b/Libraries/LibWeb/Rust/src/css/declaration_block.rs
+index eaa3e8cc..62dfe1e1 100644
+--- a/Libraries/LibWeb/Rust/src/css/declaration_block.rs
++++ b/Libraries/LibWeb/Rust/src/css/declaration_block.rs
+@@ -862,7 +862,7 @@ impl DeclarationBlock {
+             *state = DeclarationBlockState::Mutable(Rc::new(RefCell::new(DeclarationBlockOwner {
+                 data: data.clone(),
+                 identity: NEXT_DECLARATION_BLOCK_IDENTITY
+-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
++                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
+                     .expect("declaration block identity overflow"),
+                 revision: 0,
+             })));
+diff --git a/Libraries/LibWeb/Rust/src/css/rule.rs b/Libraries/LibWeb/Rust/src/css/rule.rs
+index 1d7d03bd..60364cad 100644
+--- a/Libraries/LibWeb/Rust/src/css/rule.rs
++++ b/Libraries/LibWeb/Rust/src/css/rule.rs
+@@ -877,7 +877,7 @@ static NEXT_RULE_IDENTITY: AtomicU64 = AtomicU64::new(1);
+ 
+ fn reserve_rule_identities(count: u64) -> u64 {
+     NEXT_RULE_IDENTITY
+-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(count))
++        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(count))
+         .expect("rule identity overflow")
+ }
+ 
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/records.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/records.rs
+index 1f6b2bbc..764bb846 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/records.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/records.rs
+@@ -86,7 +86,7 @@ impl RecordHeader {
+         use std::sync::atomic::Ordering::Relaxed;
+         let _ = self
+             .0
+-            .fetch_update(Relaxed, Relaxed, |header| Some((header & !mask) | bits));
++            .try_update(Relaxed, Relaxed, |header| Some((header & !mask) | bits));
+     }
+ 
+     fn set_holds_image_values(&self, holds_image_values: bool) {
+@@ -125,7 +125,7 @@ impl RecordHeader {
+         assert!(id.slot() <= InstalledRecordID::MAX_SLOT && id.generation() <= InstalledRecordID::MAX_GENERATION);
+         let identity = u64::from(id.slot()) << Self::SLOT_SHIFT | u64::from(id.generation()) << Self::GENERATION_SHIFT;
+         self.0
+-            .fetch_update(Relaxed, Relaxed, |header| {
++            .try_update(Relaxed, Relaxed, |header| {
+                 ((header >> Self::SLOT_SHIFT) & Self::SLOT_MASK == Self::NO_SLOT)
+                     .then_some((header & !Self::IDENTITY_MASK) | identity)
+             })
+diff --git a/Libraries/LibWeb/Rust/src/css/style_sheet.rs b/Libraries/LibWeb/Rust/src/css/style_sheet.rs
+index a9e1c182..71c7834e 100644
+--- a/Libraries/LibWeb/Rust/src/css/style_sheet.rs
++++ b/Libraries/LibWeb/Rust/src/css/style_sheet.rs
+@@ -405,7 +405,7 @@ impl NativeStyleSheet {
+     pub(crate) fn new(rules: Rc<NativeRuleList>, media: MediaList) -> Rc<Self> {
+         Rc::new(Self {
+             identity: NEXT_SHEET_IDENTITY
+-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
++                .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
+                 .expect("stylesheet identity overflow"),
+             rules,
+             media,
+diff --git a/Libraries/LibWeb/Rust/src/layout/tree_plan/planner.rs b/Libraries/LibWeb/Rust/src/layout/tree_plan/planner.rs
+index 398ac5b9..d04c8b27 100644
+--- a/Libraries/LibWeb/Rust/src/layout/tree_plan/planner.rs
++++ b/Libraries/LibWeb/Rust/src/layout/tree_plan/planner.rs
+@@ -857,7 +857,7 @@ impl ForkBudget {
+ 
+     fn take_jobs(&self, count: usize) -> bool {
+         self.jobs_left
+-            .fetch_update(
++            .try_update(
+                 std::sync::atomic::Ordering::Relaxed,
+                 std::sync::atomic::Ordering::Relaxed,
+                 |left| left.checked_sub(count),
+@@ -867,7 +867,7 @@ impl ForkBudget {
+ 
+     fn take_job(&self) -> bool {
+         self.jobs_left
+-            .fetch_update(
++            .try_update(
+                 std::sync::atomic::Ordering::Relaxed,
+                 std::sync::atomic::Ordering::Relaxed,
+                 |left| left.checked_sub(1),
+diff --git a/Libraries/LibWeb/Rust/src/web_audio/audio_param_timeline.rs b/Libraries/LibWeb/Rust/src/web_audio/audio_param_timeline.rs
+index 6f191d11..3d6f76a2 100644
+--- a/Libraries/LibWeb/Rust/src/web_audio/audio_param_timeline.rs
++++ b/Libraries/LibWeb/Rust/src/web_audio/audio_param_timeline.rs
+@@ -157,7 +157,7 @@ impl AudioParamTimeline {
+         let version = u64::from(generation) << 32;
+         let previous_value = self
+             .current_value
+-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
++            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+                 Some(version | u64::from(current_value.map_or(value as u32, f32::to_bits)))
+             })
+             .unwrap();
+diff --git a/Libraries/LibWebCommon/Loader/UserAgent.h b/Libraries/LibWebCommon/Loader/UserAgent.h
+index fc2dc719..66350913 100644
+--- a/Libraries/LibWebCommon/Loader/UserAgent.h
++++ b/Libraries/LibWebCommon/Loader/UserAgent.h
+@@ -78,7 +78,9 @@ namespace Web {
+ #elif defined(AK_OS_IOS)
+ #    define UA_PLATFORM_STRING "iPhone; CPU iPhone OS 27_2 like Mac OS X"
+ #elif defined(AK_OS_ANDROID)
+-#    define UA_PLATFORM_STRING "Linux; Android 10; K"
++// Termux runs a Linux desktop environment on Android; report a desktop platform
++// so sites serve desktop content rather than mobile.
++#    define UA_PLATFORM_STRING "X11; Linux aarch64"
+ #elif defined(AK_OS_WINDOWS)
+ #    define UA_PLATFORM_STRING "Windows NT 10.0; Win64; x64"
+ #else
+diff --git a/Libraries/LibWebView/CMakeLists.txt b/Libraries/LibWebView/CMakeLists.txt
+index f46fbd7f..4e7a3dfd 100644
+--- a/Libraries/LibWebView/CMakeLists.txt
++++ b/Libraries/LibWebView/CMakeLists.txt
+@@ -129,15 +129,20 @@ if (APPLE)
+         StringConversionsMacOS.mm
+     )
+     set_source_files_properties(BluetoothAdvertScannerMacOS.mm MediaSessionPlatformBackendMacOS.mm NotificationBackendMacOS.mm PlatformAuthenticatorBackendMacOS.mm QuarantineMacOS.mm StringConversionsMacOS.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+-elseif (LINUX)
+-    list(APPEND SOURCES AudioDaemonSocket.cpp CameraDaemonSocket.cpp CrashReportPOSIX.cpp FidoHIDDeviceLinux.cpp PlatformAuthenticatorBackendLinux.cpp)
++elseif (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
++    list(APPEND SOURCES AudioDaemonSocket.cpp CameraDaemonSocket.cpp CrashReportPOSIX.cpp)
++    if (CMAKE_SYSTEM_NAME STREQUAL "Android")
++        list(APPEND SOURCES FidoHIDDeviceStub.cpp)
++    else()
++        list(APPEND SOURCES FidoHIDDeviceLinux.cpp PlatformAuthenticatorBackendLinux.cpp)
++    endif()
+ endif()
+ 
+ if (NOT WIN32)
+     list(APPEND SOURCES TerminalInputParser.cpp TerminalWebView.cpp)
+ endif()
+ 
+-if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     # Web notifications reach the desktop's notification daemon over the session bus. On Linux, the passkeys of the
+     # browser reach the keyring of the user over it too.
+     pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
+@@ -235,7 +240,7 @@ if (APPLE)
+     target_link_libraries(LibWebView PRIVATE "-framework AppKit" "-framework CoreBluetooth" "-framework CoreServices" "-framework Foundation" "-framework IOKit" "-framework LocalAuthentication" "-framework MediaPlayer" "-framework Security" "-framework UserNotifications")
+ endif()
+ 
+-if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     target_link_libraries(LibWebView PRIVATE PkgConfig::DBUS)
+ endif()
+ 
+diff --git a/Libraries/LibWebView/PlatformAuthenticatorBackend.cpp b/Libraries/LibWebView/PlatformAuthenticatorBackend.cpp
+index fb5a5dc2..4bd782a7 100644
+--- a/Libraries/LibWebView/PlatformAuthenticatorBackend.cpp
++++ b/Libraries/LibWebView/PlatformAuthenticatorBackend.cpp
+@@ -11,7 +11,7 @@
+ 
+ namespace WebView {
+ 
+-#if !defined(AK_OS_MACOS) && !defined(AK_OS_LINUX)
++#if !defined(AK_OS_MACOS) && (!defined(AK_OS_LINUX) || defined(AK_OS_ANDROID))
+ // FIXME: Keep the credentials with the platform of the other systems.
+ OwnPtr<PlatformAuthenticatorBackend> PlatformAuthenticatorBackend::create()
+ {
+diff --git a/Libraries/LibWebView/Process.cpp b/Libraries/LibWebView/Process.cpp
+index d1b745cc..a692b9d6 100644
+--- a/Libraries/LibWebView/Process.cpp
++++ b/Libraries/LibWebView/Process.cpp
+@@ -129,6 +129,8 @@ Vector<ByteString> Process::helper_process_environment(ProcessType type)
+     // libpulse reads these to find the audio server, and the Browser uses them to decide which server the audio
+     // clients may connect to.
+     static constexpr Array audio_names {
++        "PULSE_CLIENTCONFIG"sv,
++        "PULSE_COOKIE"sv,
+         "PULSE_RUNTIME_PATH"sv,
+         "PULSE_SERVER"sv,
+     };
+diff --git a/Libraries/LibWebView/WebContentClient.cpp b/Libraries/LibWebView/WebContentClient.cpp
+index bc7de66c..9d1d502e 100644
+--- a/Libraries/LibWebView/WebContentClient.cpp
++++ b/Libraries/LibWebView/WebContentClient.cpp
+@@ -1120,7 +1120,6 @@ Messages::WebContentClient::RequestMediaServerConnectionResponse WebContentClien
+         return self->connect_audio_server_client();
+     });
+     if (connection.is_error()) {
+-        warnln("Unable to connect a MediaServer client: {}", connection.error());
+         return OptionalNone {};
+     }
+     m_media_server_client_id = connection.value().client_id;
+diff --git a/Meta/CMake/check_for_dependencies.cmake b/Meta/CMake/check_for_dependencies.cmake
+index 018b8108..fcf09765 100644
+--- a/Meta/CMake/check_for_dependencies.cmake
++++ b/Meta/CMake/check_for_dependencies.cmake
+@@ -25,7 +25,7 @@ find_package(WebP REQUIRED)
+ find_path(WUFFS_INCLUDE_DIR NAMES wuffs/wuffs-v0.3.c REQUIRED)
+ 
+ # TODO: Figure out if we can do this the same way on all platforms
+-if (NOT ANDROID)
++if (NOT ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     pkg_check_modules(AVCODEC REQUIRED IMPORTED_TARGET libavcodec-ladybird)
+     pkg_check_modules(AVUTIL REQUIRED IMPORTED_TARGET libavutil-ladybird)
+     pkg_check_modules(LIBSWRESAMPLE REQUIRED IMPORTED_TARGET libswresample-ladybird)
+@@ -35,11 +35,27 @@ endif()
+ 
+ # LibMediaCodecs loads these at runtime on Linux, rather than linking them, and the install rules ship them. CMake 3.25.0
+ # also sets LINUX for Android, which links FFmpeg.
+-if (LINUX AND NOT ANDROID)
++if ((LINUX AND NOT ANDROID) OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     foreach (library IN ITEMS AVCODEC LIBSWRESAMPLE)
+         # pkg-config leaves out the directory of a library in a default one, so the path it was resolved to is used.
+         set(LADYBIRD_BUNDLED_${library}_LIBRARY "${${library}_LINK_LIBRARIES}")
+         list(FILTER LADYBIRD_BUNDLED_${library}_LIBRARY INCLUDE REGEX "/lib${${library}_LIBRARIES}\\.so$")
++        if (NOT LADYBIRD_BUNDLED_${library}_LIBRARY)
++            # Fallback for pkg-config implementations that don't populate <prefix>_LINK_LIBRARIES.
++            foreach (libdir IN LISTS ${library}_LIBRARY_DIRS)
++                if (EXISTS "${libdir}/lib${${library}_LIBRARIES}.so")
++                    set(LADYBIRD_BUNDLED_${library}_LIBRARY "${libdir}/lib${${library}_LIBRARIES}.so")
++                    break()
++                endif()
++            endforeach()
++        endif()
++        if (NOT LADYBIRD_BUNDLED_${library}_LIBRARY)
++            # Last resort: check pkgcfg_lib_ variables.
++            set(_pkgcfg_lib_var "pkgcfg_lib_${library}_${${library}_LIBRARIES}")
++            if (DEFINED ${_pkgcfg_lib_var} AND EXISTS "${${_pkgcfg_lib_var}}")
++                set(LADYBIRD_BUNDLED_${library}_LIBRARY "${${_pkgcfg_lib_var}}")
++            endif()
++        endif()
+         if (NOT LADYBIRD_BUNDLED_${library}_LIBRARY)
+             message(FATAL_ERROR "The bundled lib${${library}_LIBRARIES} is not a shared library")
+         endif()
+@@ -105,7 +121,7 @@ else()
+ endif()
+ 
+ find_package(CURL REQUIRED)
+-find_package(ICU 78.3 EXACT REQUIRED COMPONENTS data i18n uc)
++find_package(ICU REQUIRED COMPONENTS data i18n uc)
+ find_package(OpenSSL REQUIRED)
+ find_package(SDL3 CONFIG REQUIRED)
+ find_package(simdjson CONFIG REQUIRED)
+@@ -182,7 +198,10 @@ else()
+     set(HAS_DIRECTX OFF CACHE BOOL "" FORCE)
+ endif()
+ 
+-if (ENABLE_GUI_TARGETS AND NOT ANDROID)
++if (ENABLE_GUI_TARGETS)
++    # Termux/Android reports CMAKE_SYSTEM_NAME=Android, but we want a desktop Qt build.
++    set(ANDROID OFF CACHE BOOL "" FORCE)
++
+     set(LADYBIRD_QT_COMPONENTS Core Gui Widgets)
+     if (NOT APPLE)
+         list(APPEND LADYBIRD_QT_COMPONENTS Positioning)
+diff --git a/Meta/CMake/compile_options.cmake b/Meta/CMake/compile_options.cmake
+index d406249e..78f9e070 100644
+--- a/Meta/CMake/compile_options.cmake
++++ b/Meta/CMake/compile_options.cmake
+@@ -77,8 +77,13 @@ elseif (CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+     # FIXME: Remove this branch once -march=native is supported.
+ elseif (NOT CMAKE_CROSSCOMPILING)
+     # In all other cases, compile for the native architecture of the host system.
+-    add_cxx_compile_options(-march=native)
+-    set(RUSTC_TARGET_CPU_FLAGS -Ctarget-cpu=native)
++    if (CMAKE_SYSTEM_NAME STREQUAL "Android" OR ANDROID)
++        add_cxx_compile_options(-march=armv8-a)
++        set(RUSTC_TARGET_CPU_FLAGS -Ctarget-cpu=generic)
++    else()
++        add_cxx_compile_options(-march=native)
++        set(RUSTC_TARGET_CPU_FLAGS -Ctarget-cpu=native)
++    endif()
+ endif()
+ 
+ # Stack walks such as the crash handler's follow frame pointers. Apple platforms keep them by default, and Windows
+diff --git a/Meta/CMake/use_linker.cmake b/Meta/CMake/use_linker.cmake
+index 3513ea5f..10902946 100644
+--- a/Meta/CMake/use_linker.cmake
++++ b/Meta/CMake/use_linker.cmake
+@@ -27,15 +27,11 @@ endif()
+ if (LAGOM_USE_LINKER)
+     # FIXME: Move to only setting CMAKE_LINKER_TYPE once we drop support for CMake < 3.29
+     # NOTE: CMAKE_LINKER_TYPE doesn't work on BSDs on CMake < 4.2
+-    if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.29 AND NOT BSD)
+-        string(TOUPPER ${LAGOM_USE_LINKER} linker_type)
+-        set(CMAKE_LINKER_TYPE ${linker_type})
+-    else()
+-        set(LINKER_FLAG "-fuse-ld=${LAGOM_USE_LINKER}")
+-        set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${LINKER_FLAG}")
+-        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${LINKER_FLAG}")
+-        set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${LINKER_FLAG}")
+-    endif()
++    # Termux/Android: CMAKE_LINKER_TYPE can be unsupported; use -fuse-ld.
++    set(LINKER_FLAG "-fuse-ld=${LAGOM_USE_LINKER}")
++    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${LINKER_FLAG}")
++    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${LINKER_FLAG}")
++    set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${LINKER_FLAG}")
+ endif()
+ 
+ if (LAGOM_LINK_POOL_SIZE)
+diff --git a/Meta/CMake/vcpkg/overlay-ports/curl/portfile.cmake b/Meta/CMake/vcpkg/overlay-ports/curl/portfile.cmake
+index 37cc8cf6..a058ec6e 100644
+--- a/Meta/CMake/vcpkg/overlay-ports/curl/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/curl/portfile.cmake
+@@ -4,8 +4,9 @@
+ #        tells its limit than strict servers like www.heise.de accept.
+ # FIXME: Drop poll-idle-connection-input.patch once curl is updated past 8.23.0: It backports curl/curl@ef6b17cf12d4, which
+ #        keeps an HTTP/1.1 connection with stray input pending from being reused.
+-# NB: This is vcpkg's own curl port with three more patches. To update curl, update the version in vcpkg.json here.
+-set(ladybird_curl_patches "${CMAKE_CURRENT_LIST_DIR}/wake-all-pending-transfers.patch" "${CMAKE_CURRENT_LIST_DIR}/poll-idle-connection-input.patch" "${CMAKE_CURRENT_LIST_DIR}/wait-for-http2-stream-limit.patch")
++# FIXME: android-no-memset-explicit.patch is a Termux/Android workaround; memset_explicit may be detected but undeclared.
++# NB: This is vcpkg's own curl port with four more patches. To update curl, update the version in vcpkg.json here.
++set(ladybird_curl_patches "${CMAKE_CURRENT_LIST_DIR}/wake-all-pending-transfers.patch" "${CMAKE_CURRENT_LIST_DIR}/poll-idle-connection-input.patch" "${CMAKE_CURRENT_LIST_DIR}/wait-for-http2-stream-limit.patch" "${CMAKE_CURRENT_LIST_DIR}/android-no-memset-explicit.patch")
+ set(CURRENT_PORT_DIR "${VCPKG_ROOT_DIR}/ports/curl")
+ 
+ macro(vcpkg_from_github)
+diff --git a/Meta/CMake/vcpkg/overlay-ports/ffmpeg/portfile.cmake b/Meta/CMake/vcpkg/overlay-ports/ffmpeg/portfile.cmake
+index 37d85bff..016ac503 100644
+--- a/Meta/CMake/vcpkg/overlay-ports/ffmpeg/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/ffmpeg/portfile.cmake
+@@ -283,8 +283,10 @@ endif()
+ # Ladybird: build only the components LibMedia uses.
+ if("ladybird-components" IN_LIST FEATURES)
+     set(OPTIONS "${OPTIONS} --disable-everything --disable-network")
+-    set(OPTIONS "${OPTIONS} --enable-decoder=vp8,vp9,libdav1d,theora,vorbis,opus,flac,mp3float,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_alaw,pcm_mulaw")
+-    set(OPTIONS "${OPTIONS} --enable-parser=vp8,vp9,av1,mpegaudio")
++    set(OPTIONS "${OPTIONS} --enable-decoder=vp8,vp9,h264,hevc,aac,libdav1d,theora,vorbis,opus,flac,mp3float,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_alaw,pcm_mulaw")
++    set(OPTIONS "${OPTIONS} --enable-parser=vp8,vp9,h264,hevc,aac,av1,mpegaudio")
++    set(OPTIONS "${OPTIONS} --enable-demuxer=mov,matroska,flac,mp3,ogg,wav,aac")
++    set(OPTIONS "${OPTIONS} --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc")
+     if("opus" IN_LIST FEATURES)
+         set(OPTIONS "${OPTIONS} --enable-encoder=libopus")
+     endif()
+diff --git a/Meta/CMake/vcpkg/overlay-ports/icu/portfile.cmake b/Meta/CMake/vcpkg/overlay-ports/icu/portfile.cmake
+index 24084a72..6660a0c8 100644
+--- a/Meta/CMake/vcpkg/overlay-ports/icu/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/icu/portfile.cmake
+@@ -1,161 +1,59 @@
+-vcpkg_download_distfile(
+-    ARCHIVE
+-    URLS "https://github.com/unicode-org/icu/releases/download/release-${VERSION}/icu4c-${VERSION}-sources.tgz"
+-    FILENAME "icu4c-${VERSION}-sources.tgz"
+-    SHA512 04A49455E1489030C520A4BFD2664FA2171E7938D08F2ACDBBCB1FDA976639FD8B1F0704F2EEC89BA59A7B6D118CEAAB6EC5A096E40D9085A0895D91CE225245
+-)
++# Termux/Android: use system ICU instead of building from source.
++# System libicu 79.x is installed in $PREFIX.
+ 
+-vcpkg_extract_source_archive(SOURCE_PATH
+-    ARCHIVE "${ARCHIVE}"
+-    PATCHES
+-        disable-static-prefix.patch # https://gitlab.kitware.com/cmake/cmake/-/issues/16617; also mingw.
+-        fix_bsd_and_solaris.patch
+-        fix_parallel_build_on_windows.patch
+-        fix-python-path-with-spaces.patch
+-        fix-using-install-sh.diff
+-        mh-darwin.patch
+-        mh-mingw.patch
+-        mh-msys-msvc.patch
+-        subdirs.patch
+-        vcpkg-cross-data.patch
+-        remove-unused-data.patch # Ladybird: leave the charset converters and StringPrep profiles out of the data.
+-)
+-
+-vcpkg_find_acquire_program(PYTHON3)
+-set(ENV{PYTHON} "${PYTHON3}")
+-
+-vcpkg_list(SET CONFIGURE_OPTIONS)
+-vcpkg_list(SET BUILD_OPTIONS)
+-
+-if(VCPKG_TARGET_IS_EMSCRIPTEN)
+-    vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras icu_cv_host_frag=mh-linux)
+-    vcpkg_list(APPEND BUILD_OPTIONS "\"PKGDATA_OPTS=--without-assembly -O ../data/icupkg.inc\"")
+-elseif(VCPKG_TARGET_IS_UWP)
+-    vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras ac_cv_func_tzset=no ac_cv_func__tzset=no)
+-    string(APPEND VCPKG_C_FLAGS " -DU_PLATFORM_HAS_WINUWP_API=1")
+-    string(APPEND VCPKG_CXX_FLAGS " -DU_PLATFORM_HAS_WINUWP_API=1")
+-    vcpkg_list(APPEND BUILD_OPTIONS "\"PKGDATA_OPTS=--windows-uwp-build -O ../data/icupkg.inc\"")
+-elseif(VCPKG_TARGET_IS_OSX AND VCPKG_LIBRARY_LINKAGE STREQUAL "dynamic")
+-    vcpkg_list(APPEND CONFIGURE_OPTIONS --enable-rpath)
+-    if(DEFINED CMAKE_INSTALL_NAME_DIR)
+-        vcpkg_list(APPEND BUILD_OPTIONS "ID_PREFIX=${CMAKE_INSTALL_NAME_DIR}")
+-    endif()
++if(VCPKG_TARGET_IS_WINDOWS)
++    message(FATAL_ERROR "System ICU overlay not supported on Windows")
+ endif()
+ 
+-if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
+-    list(APPEND CONFIGURE_OPTIONS ac_cv_lib_m_floor=no)
++set(_icu_prefix "$ENV{PREFIX}")
++if(NOT _icu_prefix)
++    set(_icu_prefix "/data/data/com.termux/files/usr")
+ endif()
+ 
+-if("tools" IN_LIST FEATURES)
+-  list(APPEND CONFIGURE_OPTIONS --enable-tools)
+-else()
+-  list(APPEND CONFIGURE_OPTIONS --disable-tools)
+-endif()
+-if(CMAKE_HOST_WIN32 AND VCPKG_TARGET_IS_MINGW AND NOT HOST_TRIPLET MATCHES "mingw")
+-    # Assuming no cross compiling because the host (windows) pkgdata tool doesn't
+-    # use the '/' path separator when creating compiler commands for mingw bash.
+-elseif(VCPKG_CROSSCOMPILING)
+-    set(TOOL_PATH "${CURRENT_HOST_INSTALLED_DIR}/tools/${PORT}")
+-    # convert to unix path
+-    string(REGEX REPLACE "^([a-zA-Z]):/" "/\\1/" _VCPKG_TOOL_PATH "${TOOL_PATH}")
+-    list(APPEND CONFIGURE_OPTIONS "--with-cross-build=${_VCPKG_TOOL_PATH}")
+-endif()
+-
+-vcpkg_make_configure(
+-    SOURCE_PATH "${SOURCE_PATH}/source"
+-    # AUTORECONF # needs Autoconf version 2.72
+-    OPTIONS
+-        ${CONFIGURE_OPTIONS}
+-        --disable-samples
+-        --disable-tests
+-        --disable-layoutex
+-    OPTIONS_RELEASE
+-        --disable-debug
+-        --enable-release
+-    OPTIONS_DEBUG
+-        --enable-debug
+-        --disable-release
+-)
+-vcpkg_make_install(OPTIONS ${BUILD_OPTIONS})
++# Headers
++file(GLOB _icu_headers "${_icu_prefix}/include/unicode/*.h")
++file(INSTALL ${_icu_headers} DESTINATION "${CURRENT_PACKAGES_DIR}/include/unicode")
+ 
+-file(REMOVE_RECURSE
+-    "${CURRENT_PACKAGES_DIR}/share"
+-    "${CURRENT_PACKAGES_DIR}/debug/share"
+-    "${CURRENT_PACKAGES_DIR}/lib/icu"
+-    "${CURRENT_PACKAGES_DIR}/debug/lib/icu"
+-    "${CURRENT_PACKAGES_DIR}/debug/lib/icud")
+-
+-file(GLOB TEST_LIBS
+-    "${CURRENT_PACKAGES_DIR}/lib/*test*"
+-    "${CURRENT_PACKAGES_DIR}/debug/lib/*test*")
+-if(TEST_LIBS)
+-    file(REMOVE ${TEST_LIBS})
++# Libraries
++file(GLOB _icu_libs "${_icu_prefix}/lib/libicu*.so*")
++file(INSTALL ${_icu_libs} DESTINATION "${CURRENT_PACKAGES_DIR}/lib")
++if(NOT VCPKG_BUILD_TYPE)
++    file(INSTALL ${_icu_libs} DESTINATION "${CURRENT_PACKAGES_DIR}/debug/lib")
+ endif()
+ 
+-if(VCPKG_LIBRARY_LINKAGE STREQUAL "static")
+-    # force U_STATIC_IMPLEMENTATION macro
+-    foreach(HEADER utypes.h utf_old.h platform.h)
+-        vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/include/unicode/${HEADER}" "defined(U_STATIC_IMPLEMENTATION)" "1")
+-    endforeach()
+-endif()
+-
+-# Install executables from /tools/icu/sbin to /tools/icu/bin on unix (/bin because icu require this for cross compiling)
+-if(VCPKG_TARGET_IS_LINUX OR VCPKG_TARGET_IS_OSX AND "tools" IN_LIST FEATURES)
+-    vcpkg_copy_tools(
+-        TOOL_NAMES icupkg gennorm2 gencmn genccode gensprep
+-        SEARCH_DIR "${CURRENT_PACKAGES_DIR}/tools/icu/sbin"
+-        DESTINATION "${CURRENT_PACKAGES_DIR}/tools/${PORT}/bin"
+-    )
+-endif()
+-
+-file(REMOVE_RECURSE
+-    "${CURRENT_PACKAGES_DIR}/tools/icu/sbin"
+-    "${CURRENT_PACKAGES_DIR}/tools/icu/debug")
+-
+-# To cross compile, we need some files at specific positions. So lets copy them
+-file(GLOB CROSS_COMPILE_DEFS "${CURRENT_BUILDTREES_DIR}/${TARGET_TRIPLET}-rel/config/icucross.*")
+-file(INSTALL ${CROSS_COMPILE_DEFS} DESTINATION "${CURRENT_PACKAGES_DIR}/tools/${PORT}/config")
+-
+-if(VCPKG_TARGET_IS_WINDOWS)
+-    string(REGEX MATCH "^[0-9]*" ICU_VERSION_MAJOR "${VERSION}")
+-    file(GLOB RELEASE_DLLS "${CURRENT_PACKAGES_DIR}/lib/*icu*${ICU_VERSION_MAJOR}.dll")
+-    file(COPY ${RELEASE_DLLS} DESTINATION "${CURRENT_PACKAGES_DIR}/tools/${PORT}/bin")
+-
+-    # copy dlls
+-    file(GLOB RELEASE_DLLS "${CURRENT_PACKAGES_DIR}/lib/*icu*${ICU_VERSION_MAJOR}.dll")
+-    file(COPY ${RELEASE_DLLS} DESTINATION "${CURRENT_PACKAGES_DIR}/bin")
++# pkg-config
++file(GLOB _icu_pc "${_icu_prefix}/lib/pkgconfig/icu-*.pc")
++if(_icu_pc)
++    file(INSTALL ${_icu_pc} DESTINATION "${CURRENT_PACKAGES_DIR}/lib/pkgconfig")
+     if(NOT VCPKG_BUILD_TYPE)
+-        file(GLOB DEBUG_DLLS "${CURRENT_PACKAGES_DIR}/debug/lib/*icu*${ICU_VERSION_MAJOR}.dll")
+-        file(COPY ${DEBUG_DLLS} DESTINATION "${CURRENT_PACKAGES_DIR}/debug/bin")
+-    endif()
+-
+-    # remove any remaining dlls in /lib
+-    file(GLOB DUMMY_DLLS "${CURRENT_PACKAGES_DIR}/lib/*.dll" "${CURRENT_PACKAGES_DIR}/debug/lib/*.dll")
+-    if(DUMMY_DLLS)
+-        file(REMOVE ${DUMMY_DLLS})
++        file(INSTALL ${_icu_pc} DESTINATION "${CURRENT_PACKAGES_DIR}/debug/lib/pkgconfig")
+     endif()
++endif()
+ 
+-    vcpkg_copy_pdbs()
++# Tools
++if("tools" IN_LIST FEATURES)
++    foreach(_tool icupkg gennorm2 gencmn genccode gensprep icuinfo icu-config pkgdata makeconv uconv genrb derb)
++        if(EXISTS "${_icu_prefix}/bin/${_tool}")
++            file(INSTALL "${_icu_prefix}/bin/${_tool}" DESTINATION "${CURRENT_PACKAGES_DIR}/tools/${PORT}/bin"
++                 FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
++        endif()
++    endforeach()
++    # Cross-compile data vcpkg expects
++    file(MAKE_DIRECTORY "${CURRENT_PACKAGES_DIR}/tools/${PORT}/config")
+ endif()
+ 
+-vcpkg_fixup_pkgconfig()
+-set(cxx_link_libraries "")
+-if(VCPKG_LIBRARY_LINKAGE STREQUAL "static")
+-    block(PROPAGATE cxx_link_libraries)
+-        vcpkg_cmake_get_vars(cmake_vars_file)
+-        include("${cmake_vars_file}")
+-        list(REMOVE_ITEM VCPKG_DETECTED_CMAKE_CXX_IMPLICIT_LINK_LIBRARIES ${VCPKG_DETECTED_CMAKE_C_IMPLICIT_LINK_LIBRARIES})
+-        list(TRANSFORM VCPKG_DETECTED_CMAKE_CXX_IMPLICIT_LINK_LIBRARIES REPLACE "^([^/]+)\$" "-l\\1")
+-        string(JOIN " " cxx_link_libraries ${VCPKG_DETECTED_CMAKE_CXX_IMPLICIT_LINK_LIBRARIES})
+-    endblock()
+-    vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/lib/pkgconfig/icu-uc.pc" "baselibs = " "baselibs = ${cxx_link_libraries} ")
+-    if(NOT VCPKG_BUILD_TYPE)
+-        vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/debug/lib/pkgconfig/icu-uc.pc" "baselibs = " "baselibs = ${cxx_link_libraries} ")
+-    endif()
++# License
++if(EXISTS "${_icu_prefix}/share/doc/icu/copyright")
++    file(INSTALL "${_icu_prefix}/share/doc/icu/copyright" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}" RENAME copyright)
++elseif(EXISTS "${_icu_prefix}/share/licenses/libicu/LICENSE")
++    file(INSTALL "${_icu_prefix}/share/licenses/libicu/LICENSE" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}" RENAME copyright)
++else()
++    file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "ICU - see https://icu.unicode.org/\n")
+ endif()
+ 
+-vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/tools/icu/bin/icu-config" "${CURRENT_INSTALLED_DIR}" "`dirname $0`/../../../" IGNORE_UNCHANGED)
+-vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/tools/icu/bin/icu-config" "${CURRENT_HOST_INSTALLED_DIR}" "`dirname $0`/../../../../${_HOST_TRIPLET}/" IGNORE_UNCHANGED)
++# vcpkg cmake wrapper (keep existing)
++if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake")
++    file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
++endif()
+ 
+-configure_file("${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake" "${CURRENT_PACKAGES_DIR}/share/${PORT}/vcpkg-cmake-wrapper.cmake" @ONLY)
+-vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
++file(MAKE_DIRECTORY "${CURRENT_PACKAGES_DIR}/share/${PORT}")
+diff --git a/Meta/Utils/host_platform.py b/Meta/Utils/host_platform.py
+index 129f9248..cda588d3 100644
+--- a/Meta/Utils/host_platform.py
++++ b/Meta/Utils/host_platform.py
+@@ -29,7 +29,7 @@ class Platform:
+             self.host_system = HostSystem.Windows
+         elif self.system == "Darwin":
+             self.host_system = HostSystem.macOS
+-        elif self.system == "Linux":
++        elif self.system in ("Linux", "Android"):
+             self.host_system = HostSystem.Linux
+         elif self.system in ("FreeBSD", "OpenBSD", "NetBSD", "DragonFly"):
+             self.host_system = HostSystem.BSD
+diff --git a/Services/AudioServer/main.cpp b/Services/AudioServer/main.cpp
+index cc293910..9ab60813 100644
+--- a/Services/AudioServer/main.cpp
++++ b/Services/AudioServer/main.cpp
+@@ -68,15 +68,26 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+ 
+ #if defined(AK_OS_LINUX)
+     // Without the sandbox there is no redirect to the broker, so libpulse finds the daemon the usual way.
++    // On Android, the PulseAudio socket is in the app's runtime and is not reachable through the broker.
++#    if !defined(AK_OS_ANDROID)
+     if (connect_broker_fd != -1 && !disable_sandbox) {
+         Sandbox::set_connect_broker_fd(connect_broker_fd);
+         // The broker connects this name to the audio daemon, so libpulse neither looks for one nor starts one.
+         TRY(Core::Environment::set("PULSE_SERVER"sv, AudioServer::brokered_audio_daemon_path, Core::Environment::Overwrite::Yes));
+     }
++#    else
++    (void)connect_broker_fd;
++#    endif
+ #endif
+ 
++    // On Android, the seccomp sandbox blocks direct PulseAudio connections.
++#if !defined(AK_OS_ANDROID)
+     if (!disable_sandbox)
+         TRY(AudioServer::apply_sandbox(mach_server_name));
++#else
++    (void)disable_sandbox;
++    (void)mach_server_name;
++#endif
+ 
+     if (is_headless) {
+         AudioServer::Tabs::the().set_audio_output(Audio::AudioOutput::Null);
+diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
+index 103c91b3..aae45ba0 100644
+--- a/Services/Compositor/CMakeLists.txt
++++ b/Services/Compositor/CMakeLists.txt
+@@ -63,8 +63,9 @@ target_link_libraries(Compositor PRIVATE compositorservice LibCore LibGfx LibMai
+ # OpenGL framework pulled in by Skia.
+ target_link_libraries(compositorservice PRIVATE LibCore LibGfx LibImageDecoderClient LibIPC LibMedia LibCompositing compositor_core ${ANGLE_TARGETS} skia)
+ 
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR CMAKE_SYSTEM_NAME STREQUAL "Android") AND NOT BUILD_SHARED_LIBS)
+     target_link_options(compositorservice INTERFACE LINKER:--allow-multiple-definition)
++    target_link_options(compositorservice INTERFACE LINKER:--allow-shlib-undefined)
+ endif()
+ 
+ if (HAS_FONTCONFIG)
+diff --git a/Services/Compositor/SandboxUnimplemented.cpp b/Services/Compositor/SandboxUnimplemented.cpp
+index 84e405b8..af243968 100644
+--- a/Services/Compositor/SandboxUnimplemented.cpp
++++ b/Services/Compositor/SandboxUnimplemented.cpp
+@@ -8,6 +8,13 @@
+ 
+ namespace Compositor {
+ 
++#if defined(AK_OS_LINUX)
++ErrorOr<void> restrict_filesystem(StringView)
++{
++    return {};
++}
++#endif
++
+ ErrorOr<void> apply_sandbox(StringView, StringView, StringView)
+ {
+     return {};
+diff --git a/Services/VideoDecoderServer/SandboxUnimplemented.cpp b/Services/VideoDecoderServer/SandboxUnimplemented.cpp
+index 07218585..de67b5ea 100644
+--- a/Services/VideoDecoderServer/SandboxUnimplemented.cpp
++++ b/Services/VideoDecoderServer/SandboxUnimplemented.cpp
+@@ -8,6 +8,13 @@
+ 
+ namespace VideoDecoderServer {
+ 
++#if defined(AK_OS_LINUX)
++ErrorOr<void> restrict_filesystem(bool)
++{
++    return {};
++}
++#endif
++
+ ErrorOr<void> apply_sandbox(StringView)
+ {
+     return {};
+diff --git a/UI/Qt/CMakeLists.txt b/UI/Qt/CMakeLists.txt
+index f2bfc10c..9f8cfeca 100644
+--- a/UI/Qt/CMakeLists.txt
++++ b/UI/Qt/CMakeLists.txt
+@@ -1,8 +1,9 @@
++set(ANDROID OFF CACHE BOOL "" FORCE)
+ set(CMAKE_AUTOMOC ON)
+ set(CMAKE_AUTORCC ON)
+ set(CMAKE_AUTOUIC ON)
+ 
+-if (LINUX AND NOT ANDROID)
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     find_package(PkgConfig REQUIRED)
+     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+     # Without the Wayland client library, a tab dragged out of a window does not take a window along with it.
+@@ -82,7 +83,7 @@ add_library(ladybird_impl STATIC
+     WindowScreenObserver.cpp
+     WindowToolbar.cpp
+ )
+-if (NOT APPLE AND NOT WIN32 AND NOT ANDROID)
++if (NOT APPLE AND NOT WIN32)
+     target_sources(ladybird_impl PRIVATE
+         AccessibilityInterface.cpp
+     )
+@@ -97,7 +98,7 @@ if (TARGET Qt6::Positioning)
+     target_compile_definitions(ladybird_impl PUBLIC LADYBIRD_QT_HAVE_POSITIONING=1)
+ endif()
+ 
+-if (LINUX AND NOT ANDROID)
++if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+     target_sources(ladybird_impl PRIVATE DefaultBrowserLinux.cpp ExternalURLActivationToken.cpp ExternalURLHandler.cpp X11Window.cpp X11Window.h)
+     target_link_libraries(ladybird_impl PRIVATE LibThreading PkgConfig::GIO PkgConfig::XCB_ICCCM)
+     if (WAYLAND_CLIENT_FOUND)
+@@ -285,6 +286,8 @@ if (HAS_DIRECTX)
+     target_link_libraries(ladybird_impl PRIVATE Qt::GuiPrivate d3d11)
+ endif()
+ 
++set(ANDROID OFF)
++set(ANDROID OFF CACHE BOOL "" FORCE)
+ qt_add_executable(ladybird main.cpp ladybird.qrc)
+ target_link_libraries(ladybird PRIVATE ladybird_impl)
+ 
