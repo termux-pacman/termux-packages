@@ -7,3 +7,4 @@ TERMUX_PKG_SRCURL="https://github.com/indilib/indi/archive/refs/tags/v${TERMUX_P
 TERMUX_PKG_SHA256=146048008070dc5f66b9dc16d12b2fb1b83977ad51120531382585bc134885eb
 TERMUX_PKG_AUTO_UPDATE=true
 TERMUX_PKG_DEPENDS="cfitsio, curl, fftw, gsl, iconv, libc++, libev, libjpeg-turbo, libnova, libnpth, libusb, libxisf, zlib"
+
