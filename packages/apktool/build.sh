@@ -23,4 +23,3 @@ termux_step_make_install() {
 	sed -i "s|libdir=\"\$progdir\"|libdir=\"$TERMUX_PREFIX/share/java\"|g" \
 		$TERMUX_PREFIX/bin/apktool
 }
-
