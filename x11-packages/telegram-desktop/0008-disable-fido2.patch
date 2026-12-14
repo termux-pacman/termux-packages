@@ -1,6 +1,6 @@
 --- a/Telegram/CMakeLists.txt
 +++ b/Telegram/CMakeLists.txt
-@@ -34,7 +34,10 @@ include(cmake/lib_ffmpeg.cmake)
+@@ -35,7 +35,10 @@ include(cmake/lib_ffmpeg.cmake)
  include(cmake/lib_stripe.cmake)
  include(cmake/lib_tgcalls.cmake)
  include(cmake/lib_prisma.cmake)
@@ -11,10 +11,11 @@
  include(cmake/lib_zxcvbn.cmake)
  include(cmake/lib_widget_renderer.cmake)
  include(cmake/lib_widget_sandbox.cmake)
-@@ -46,7 +49,10 @@ include(cmake/td_mtproto.cmake)
+@@ -47,8 +50,11 @@ include(cmake/td_mtproto.cmake)
  include(cmake/td_scheme.cmake)
  include(cmake/td_tde2e.cmake)
  include(cmake/td_ui.cmake)
+ nice_include(cmake/td_mac_touchbar.cmake)
 +if (NOT DESKTOP_APP_DISABLE_FIDO2)
  include(cmake/td_webauthn.cmake)
 +    set(td_webauthn_target tdesktop::td_webauthn)
@@ -22,7 +23,7 @@
  include(cmake/telegram_apple_swift_runtime.cmake)
  include(cmake/generate_appstream_changelog.cmake)
  
-@@ -83,7 +89,7 @@ set_target_properties(Telegram PROPERTIES AUTOMOC ON)
+@@ -90,7 +96,7 @@ set_target_properties(Telegram PROPERTIES AUTOMOC ON)
  
  target_link_libraries(Telegram
  PRIVATE
@@ -31,7 +32,7 @@
      tdesktop::lib_widget_renderer_platform
      tdesktop::lib_widget_sandbox_host
      tdesktop::lib_tgcalls
-@@ -95,7 +101,7 @@ PRIVATE
+@@ -102,7 +108,7 @@ PRIVATE
      tdesktop::td_scheme
      tdesktop::td_tde2e
      tdesktop::td_ui
@@ -40,7 +41,7 @@
      desktop-app::lib_webrtc
      desktop-app::lib_base
      desktop-app::lib_crl
-@@ -2756,6 +2762,18 @@ PRIVATE
+@@ -2960,6 +2966,18 @@ PRIVATE
      tray.h
  )
  
@@ -59,6 +60,7 @@
  if (APPLE)
      nice_target_sources(Telegram ${src_loc}
      PRIVATE
+new file mode 100644
 --- /dev/null
 +++ b/Telegram/SourceFiles/webauthn/webauthn_no_fido.cpp
 @@ -0,0 +1,61 @@
