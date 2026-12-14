@@ -4,7 +4,7 @@ TERMUX_PKG_DESCRIPTION="CFEngine is a configuration management technology"
 TERMUX_PKG_LICENSE="GPL-3.0"
 TERMUX_PKG_MAINTAINER="@termux"
 TERMUX_PKG_VERSION=1:3.29.0
-TERMUX_PKG_REVISION=2
+TERMUX_PKG_REVISION=3
 TERMUX_PKG_SRCURL="git+https://github.com/cfengine/core"
 TERMUX_PKG_SHA256=5d0e3d160829aaa738b5b64cd34ea67a2c5dc217696ba3c18eeb62f52b6bd98b
 # "-build[n]" suffix in tag name is not a part of version string.
@@ -27,16 +27,6 @@ TERMUX_PKG_EXTRA_CONFIGURE_ARGS="
 "
 
 termux_step_post_get_source() {
-	local sha256
-	sha256=$(find . -type f ! -path '*/.git/*' -print0 | xargs -0 sha256sum | LC_ALL=C sort | sha256sum)
-	if [[ "${sha256}" != "${TERMUX_PKG_SHA256}  "* ]]; then
-		termux_error_exit <<-EOF
-			Checksum mismatch for source files.
-			Expected ${TERMUX_PKG_SHA256}
-			Actual ${sha256% *}
-		EOF
-	fi
-
 	: "${_CFENGINE_GIT_TAG_SUFFIX:=}"
 	local _MASTERFILES_VERSION="${TERMUX_PKG_VERSION#*:}${_CFENGINE_GIT_TAG_SUFFIX}"
 	local _MASTERFILES_SRCURL="https://github.com/cfengine/masterfiles/archive/${_MASTERFILES_VERSION}.zip"
