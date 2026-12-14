@@ -2,9 +2,9 @@ TERMUX_PKG_HOMEPAGE=https://jfrog.com/getcli
 TERMUX_PKG_DESCRIPTION="A CLI for JFrog products"
 TERMUX_PKG_LICENSE="Apache-2.0"
 TERMUX_PKG_MAINTAINER="@termux"
-TERMUX_PKG_VERSION="2.135.0"
-TERMUX_PKG_SRCURL=https://github.com/jfrog/jfrog-cli/archive/refs/tags/v$TERMUX_PKG_VERSION.tar.gz
-TERMUX_PKG_SHA256=6570830de00de88c7bff31dcbd64ab44b077a86d1b9fd9e7077b7ed38077fbe8
+TERMUX_PKG_VERSION="2.137.0"
+TERMUX_PKG_SRCURL="https://github.com/jfrog/jfrog-cli/archive/refs/tags/v$TERMUX_PKG_VERSION.tar.gz"
+TERMUX_PKG_SHA256=9275090a9a5587a664b9174d8d8e62d0f481daa9528af14adb614c64e7719503
 TERMUX_PKG_AUTO_UPDATE=true
 
 termux_step_make() {
