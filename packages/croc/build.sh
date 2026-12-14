@@ -2,9 +2,9 @@ TERMUX_PKG_HOMEPAGE=https://github.com/schollz/croc
 TERMUX_PKG_DESCRIPTION="Easily and securely send things from one computer to another"
 TERMUX_PKG_LICENSE=MIT
 TERMUX_PKG_MAINTAINER="@termux"
-TERMUX_PKG_VERSION="1:11.6.8"
-TERMUX_PKG_SRCURL=https://github.com/schollz/croc/archive/refs/tags/v${TERMUX_PKG_VERSION:2}.tar.gz
-TERMUX_PKG_SHA256=1826c2600536cd73ca8a9b28fdaa15271dc71d9c881a6891b0dd9ed08c586ad2
+TERMUX_PKG_VERSION="1:11.7.2"
+TERMUX_PKG_SRCURL="https://github.com/schollz/croc/archive/refs/tags/v${TERMUX_PKG_VERSION:2}.tar.gz"
+TERMUX_PKG_SHA256=c1da05749622cc3fdf9a16f793c2714fb23ce6faf8eef13607bb69b7770996d6
 TERMUX_PKG_AUTO_UPDATE=true
 TERMUX_PKG_BUILD_IN_SRC=true
 
