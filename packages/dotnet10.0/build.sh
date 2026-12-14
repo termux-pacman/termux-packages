@@ -2,10 +2,9 @@ TERMUX_PKG_HOMEPAGE=https://dotnet.microsoft.com/en-us/
 TERMUX_PKG_DESCRIPTION=".NET 10.0"
 TERMUX_PKG_LICENSE="MIT"
 TERMUX_PKG_MAINTAINER="@termux"
-TERMUX_PKG_VERSION="10.0.15"
-_DOTNET_SDK_VERSION="10.0.115"
-TERMUX_PKG_REVISION=2
-TERMUX_PKG_SRCURL=git+https://github.com/dotnet/dotnet
+TERMUX_PKG_VERSION="10.0.16"
+_DOTNET_SDK_VERSION="10.0.116"
+TERMUX_PKG_SRCURL="git+https://github.com/dotnet/dotnet"
 TERMUX_PKG_GIT_BRANCH="v${_DOTNET_SDK_VERSION}"
 TERMUX_PKG_BUILD_DEPENDS="krb5, libandroid-posix-semaphore, libicu, openssl, zlib"
 TERMUX_PKG_SUGGESTS="dotnet-sdk-10.0"
@@ -393,6 +392,7 @@ termux_step_post_make_install() {
 termux_step_post_massage() {
 	local _microsoft_netcore_app_dir="${TERMUX_PREFIX}/lib/dotnet/shared/Microsoft.NETCore.App"
 	local _files_to_check="
+	libSystem.IO.Compression.Native.so
 	libSystem.Net.Security.Native.so
 	libSystem.Security.Cryptography.Native.OpenSsl.so
 	libcoreclr.so
