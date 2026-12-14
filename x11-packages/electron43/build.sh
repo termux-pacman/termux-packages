@@ -3,8 +3,8 @@ TERMUX_PKG_DESCRIPTION="Build cross-platform desktop apps with JavaScript, HTML,
 TERMUX_PKG_LICENSE="MIT, BSD 3-Clause"
 TERMUX_PKG_MAINTAINER="@licy183"
 _CHROMIUM_VERSION=150.0.7871.250
-TERMUX_PKG_VERSION="43.8.13"
-TERMUX_PKG_SRCURL=git+https://github.com/electron/electron
+TERMUX_PKG_VERSION="43.9.2"
+TERMUX_PKG_SRCURL="git+https://github.com/electron/electron"
 TERMUX_PKG_DEPENDS="atk, cups, dbus, fontconfig, gtk3, krb5, libc++, libevdev, libxkbcommon, libminizip, libnss, libx11, mesa, openssl, pango, pipewire, pulseaudio, zlib"
 TERMUX_PKG_BUILD_DEPENDS="electron43-host-tools, libnotify, libffi-static"
 # Chromium doesn't support i686 on Linux.
@@ -19,6 +19,15 @@ termux_pkg_auto_update() {
 	if ! termux_pkg_is_update_needed \
 		"${TERMUX_PKG_VERSION#*:}" "${latest_version}"; then
 		echo "INFO: No update needed. Already at version '${latest_version}'."
+		return 0
+	fi
+
+	if ! curl -fsL "https://packages-cf.termux.dev/apt/termux-x11/dists/x11/main/binary-aarch64/Packages" |
+		awk -v version="${latest_version}" '
+			/^Package: electron43-host-tools$/, /^$/ { split($2, v, "-"); if ($1 == "Version:" && v[1] == version) found = 1 }
+			END { exit !found }
+		'; then
+		echo "INFO: electron43-host-tools ${latest_version} is not published yet."
 		return 0
 	fi
 
