@@ -4,10 +4,10 @@ TERMUX_PKG_REPOLOGY_METADATA_CATEGORY="AI"
 TERMUX_PKG_LICENSE="Apache-2.0, MIT"
 TERMUX_PKG_LICENSE_FILE="../LICENSE, ../NOTICE"
 TERMUX_PKG_MAINTAINER="Gouranga Das Samrat <gouranga.das.khulna@gmail.com>"
-TERMUX_PKG_VERSION="0.177.4"
+TERMUX_PKG_VERSION="0.178.0"
 TERMUX_PKG_REVISION=1
 TERMUX_PKG_SRCURL="https://github.com/openai/codex/archive/refs/tags/rust-v$TERMUX_PKG_VERSION.tar.gz"
-TERMUX_PKG_SHA256=d1e67f0f56911a1760bb3364e0e9b290cde570f2381974200a58d15c41656549
+TERMUX_PKG_SHA256=44a68c4466567396139c47c29b8e7f254f19eaf442e989246f3d06396720410a
 TERMUX_PKG_DEPENDS="git, libc++, openssl"
 TERMUX_PKG_RECOMMENDS="ripgrep"
 TERMUX_PKG_BUILD_IN_SRC=true
@@ -186,6 +186,14 @@ termux_step_make() {
 		export CARGO_TARGET_${env_name}_RUSTFLAGS+=" -C link-arg=$($CC -print-libgcc-file-name)"
 	fi
 
+	local _jobs="$TERMUX_PKG_MAKE_PROCESSES"
+	# x86_64 OOMs on CI: drop LTO and debuginfo, and cap parallel rustc jobs.
+	if [[ "${TERMUX_ARCH}" == "x86_64" ]]; then
+		export CARGO_PROFILE_RELEASE_LTO=off
+		export CARGO_PROFILE_RELEASE_DEBUG=0
+		_jobs=2
+	fi
+
 	local _release_opt="--release"
 	if [ "$TERMUX_DEBUG_BUILD" = "true" ]; then
 		_release_opt=
@@ -195,7 +203,7 @@ termux_step_make() {
 		-p codex-cli \
 		--bin codex \
 		${_release_opt} \
-		--jobs $TERMUX_PKG_MAKE_PROCESSES \
+		--jobs "$_jobs" \
 		--target $CARGO_TARGET_NAME
 
 	# codex runs shell commands and writes files through this helper, which it
@@ -204,7 +212,7 @@ termux_step_make() {
 		-p codex-code-mode-host \
 		--bin codex-code-mode-host \
 		${_release_opt} \
-		--jobs $TERMUX_PKG_MAKE_PROCESSES \
+		--jobs "$_jobs" \
 		--target $CARGO_TARGET_NAME
 }
 
