@@ -29,4 +29,3 @@ termux_step_create_debscripts() {
 		glab completion -s fish > ${TERMUX_PREFIX}/share/fish/vendor_completions.d/glab.fish
 	EOF
 }
-
