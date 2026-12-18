@@ -13,4 +13,3 @@ TERMUX_PKG_DEPENDS="openssl"
 TERMUX_PKG_EXTRA_CONFIGURE_ARGS="
 --disable-static
 "
-
