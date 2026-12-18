@@ -13,4 +13,3 @@ TERMUX_PKG_EXTRA_CONFIGURE_ARGS="
 --with-ssl=openssl
 --with-expat
 "
-
