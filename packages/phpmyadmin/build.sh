@@ -39,4 +39,3 @@ termux_step_make_install() {
 	# Check for syntax errors
 	php -l $TERMUX_PREFIX/etc/phpmyadmin/config.inc.php
 }
-
