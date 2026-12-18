@@ -25,4 +25,3 @@ termux_step_post_get_source() {
 	mv "QR-Code-generator-${TERMUX_PKG_VERSION}/c" ./
 	mv "QR-Code-generator-${TERMUX_PKG_VERSION}/cpp" ./
 }
-
