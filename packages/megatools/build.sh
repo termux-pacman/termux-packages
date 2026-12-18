@@ -10,4 +10,3 @@ TERMUX_PKG_DEPENDS="glib, libandroid-support, libcurl, openssl"
 TERMUX_PKG_EXTRA_CONFIGURE_ARGS="
 -Dsymlinks=true
 "
-
