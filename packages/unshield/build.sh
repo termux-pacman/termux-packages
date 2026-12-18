@@ -12,4 +12,3 @@ TERMUX_PKG_DEPENDS="libiconv, openssl, openssh, zlib"
 termux_step_pre_configure() {
 	LDFLAGS+=" -liconv"
 }
-
