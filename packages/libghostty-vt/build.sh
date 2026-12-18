@@ -69,4 +69,3 @@ termux_step_make_install() {
 		-Dcpu=baseline \
 		-Doptimize=ReleaseFast
 }
-
