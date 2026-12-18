@@ -22,4 +22,3 @@ termux_step_host_build() {
 	cmake "-DCMAKE_BUILD_TYPE=Release" $TERMUX_PKG_EXTRA_CONFIGURE_ARGS "$TERMUX_PKG_SRCDIR" -G Ninja
 	cmake --build . --target prepare_cross_compiling
 }
-
