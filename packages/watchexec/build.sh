@@ -37,4 +37,3 @@ termux_step_post_make_install() {
 	install -Dm600 -T "completions/fish" \
 		"$TERMUX_PREFIX/share/fish/vendor_completions.d/watchexec.fish"
 }
-
