@@ -12,4 +12,3 @@ TERMUX_PKG_DEPENDS="libimobiledevice-glue, libplist, libtatsu, libusbmuxd, opens
 termux_step_pre_configure() {
 	autoreconf -fi
 }
-
