@@ -13,6 +13,16 @@ on:
   schedule:
     - cron:  '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      enable-auto-check-rebuild-main:
+        type: boolean
+        default: true
+      enable-auto-check-rebuild-x11:
+        type: boolean
+        default: true
+      enable-auto-check-rebuild-root:
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.ref_name }}-${{ github.workflow }}
@@ -41,59 +51,76 @@ jobs:
         cd check-tools
         bash ./clone_repos.sh
     - name: Running a scan
+      env:
+        GITHUB_EVENT: ${{ github.event_name }}
       run: |
         target_repo='${{ matrix.target_repo }}'
         REPO="${target_repo%%@*}"
         ARCH="${target_repo#*@}"
         TOTAL="RESULT.${REPO}.${ARCH}"
 
+        ENABLE_CHECK="true"
         DIR_REPO="termux-packages-repo/"
         case "$REPO" in
-          "main") DIR_REPO+="packages";;
-          "x11") DIR_REPO+="x11-packages";;
-          "root") DIR_REPO+="root-packages";;
+          "main")
+            if [ "${GITHUB_EVENT}" = "workflow_dispatch" ]; then
+              ENABLE_CHECK="${{ github.event.inputs.enable-auto-check-rebuild-main }}"
+            fi
+            DIR_REPO+="packages";;
+          "x11")
+            if [ "${GITHUB_EVENT}" = "workflow_dispatch" ]; then
+              ENABLE_CHECK="${{ github.event.inputs.enable-auto-check-rebuild-x11 }}"
+            fi
+            DIR_REPO+="x11-packages";;
+          "root")
+            if [ "${GITHUB_EVENT}" = "workflow_dispatch" ]; then
+              ENABLE_CHECK="${{ github.event.inputs.enable-auto-check-rebuild-root }}"
+            fi
+            DIR_REPO+="root-packages";;
           *)
             echo "Error: repo '${REPO}' is unknown"
             exit 0;;
         esac
 
         cd check-tools
-        if [ ! -d "$DIR_REPO" ]; then
-          echo "Error: '$DIR_REPO' not found."
-          exit 0
-        fi
-
-        bash ./check_pkgs_by_repo.sh "$REPO" "$ARCH" "$DIR_REPO"
-
-        # Removing packages...
-        DELETED_FILE="./output/$(date +%s)-deleted_termux-${REPO}_packages.txt"
-        for reason in NOTSUPPORTARCH UNKNOWN; do
-          infofile="./output/${reason}.${REPO}.${ARCH}"
-          if [ -f "${infofile}" ]; then
-            cat "${infofile}" >> "${DELETED_FILE}"
+        if [ "${ENABLE_CHECK}" = "true" ]; then
+          if [ ! -d "$DIR_REPO" ]; then
+            echo "Error: '$DIR_REPO' not found."
+            exit 0
           fi
-        done
-        if [ -f "${DELETED_FILE}" ]; then
-          # Import gpg key
-          mkdir gk
-          echo "${{ secrets.SF_GPG_BOT }}" > gk/termux-pacman-bot.gpg
-          gpg --pinentry-mode=loopback --passphrase '${{ secrets.PW_GPG_BOT }}' --import gk/termux-pacman-bot.gpg
-          rm -fr gk
 
-          # Upload file
-          echo "$(sed '/^[[:space:]]*$/d' ${DELETED_FILE} | sort | uniq)" > "${DELETED_FILE}"
-          gpg --batch --pinentry-mode=loopback --passphrase '${{ secrets.PW_GPG_BOT }}' --detach-sign --use-agent -u '${{ secrets.KEY_GPG_BOT }}' --no-armor "${DELETED_FILE}"
-          for format_file in "" ".sig"; do
-            aws s3 cp "${DELETED_FILE}${format_file}" s3://'${{ secrets.SFPU }}'/${REPO}/${ARCH}/"${DELETED_FILE##*/}${format_file}"
+          bash ./check_pkgs_by_repo.sh "$REPO" "$ARCH" "$DIR_REPO"
+
+          # Removing packages...
+          DELETED_FILE="./output/$(date +%s)-deleted_termux-${REPO}_packages.txt"
+          for reason in NOTSUPPORTARCH UNKNOWN; do
+            infofile="./output/${reason}.${REPO}.${ARCH}"
+            if [ -f "${infofile}" ]; then
+              cat "${infofile}" >> "${DELETED_FILE}"
+            fi
           done
-          rm "${DELETED_FILE}.sig"
+          if [ -f "${DELETED_FILE}" ]; then
+            # Import gpg key
+            mkdir gk
+            echo "${{ secrets.SF_GPG_BOT }}" > gk/termux-pacman-bot.gpg
+            gpg --pinentry-mode=loopback --passphrase '${{ secrets.PW_GPG_BOT }}' --import gk/termux-pacman-bot.gpg
+            rm -fr gk
+
+            # Upload file
+            echo "$(sed '/^[[:space:]]*$/d' ${DELETED_FILE} | sort | uniq)" > "${DELETED_FILE}"
+            gpg --batch --pinentry-mode=loopback --passphrase '${{ secrets.PW_GPG_BOT }}' --detach-sign --use-agent -u '${{ secrets.KEY_GPG_BOT }}' --no-armor "${DELETED_FILE}"
+            for format_file in "" ".sig"; do
+              aws s3 cp "${DELETED_FILE}${format_file}" s3://'${{ secrets.SFPU }}'/${REPO}/${ARCH}/"${DELETED_FILE##*/}${format_file}"
+            done
+            rm "${DELETED_FILE}.sig"
+          fi
         fi
 
         mkdir total
         touch ./total/${TOTAL}
         for RESULT in "./output/"{NOTFOUND,DOESNOTMATCH}".${REPO}.${ARCH}"; do
           if [ -f ${RESULT} ]; then
-            cat ${RESULT} | awk '{printf $1 "\n"}' >> ./total/${TOTAL}
+            cat ${RESULT} | awk '{print $1}' >> ./total/${TOTAL}
           fi
         done
         tar cf total-${{ matrix.target_repo }}-${{ github.sha }}.tar.gz ./total
