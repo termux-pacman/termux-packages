@@ -52,4 +52,3 @@ EOF
 	ln -sf "$TERMUX_PREFIX/share/termux-services/svlogger" "$service_dir/log/run"
 	touch "$service_dir/down"
 }
-
