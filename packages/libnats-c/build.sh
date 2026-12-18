@@ -8,4 +8,3 @@ TERMUX_PKG_SRCURL="https://github.com/nats-io/nats.c/archive/refs/tags/v${TERMUX
 TERMUX_PKG_SHA256=aed133ecf121b0ec454c9d28d34edab41898f56a67dacce09a1a645e84c0edfe
 TERMUX_PKG_AUTO_UPDATE=true
 TERMUX_PKG_DEPENDS="libprotobuf-c, openssl"
-
