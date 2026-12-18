@@ -25,4 +25,3 @@ termux_step_post_make_install() {
 		termux_error_exit "Failed to relax the cryptography upper bound in msal METADATA"
 	fi
 }
-
