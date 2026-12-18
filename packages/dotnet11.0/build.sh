@@ -427,4 +427,3 @@ termux_step_post_massage() {
 # https://git.alpinelinux.org/aports/tree/community/dotnet11-sdk/APKBUILD
 # https://src.fedoraproject.org/rpms/dotnet11.0/blob/rawhide/f/dotnet11.0.spec
 # https://git.launchpad.net/ubuntu/+source/dotnet11/tree/debian/rules
-
