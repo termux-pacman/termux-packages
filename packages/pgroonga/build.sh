@@ -14,3 +14,4 @@ TERMUX_PKG_EXTRA_MAKE_ARGS="
 -Dtest=false
 -Dxxhash=enabled
 "
+

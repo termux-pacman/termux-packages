@@ -10,3 +10,4 @@ TERMUX_PKG_DEPENDS="openssl (>= 1:4.1.1), zlib"
 TERMUX_PKG_PRE_DEPENDS="openssl (>= 1:4.1.1)"
 TERMUX_PKG_BREAKS="libssh2-dev"
 TERMUX_PKG_REPLACES="libssh2-dev"
+

@@ -23,3 +23,4 @@ termux_step_make_install() {
 		PREFIX=$TERMUX_PREFIX \
 		install
 }
+

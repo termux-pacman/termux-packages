@@ -56,3 +56,4 @@ termux_step_make_install() {
 	local _whl="vapoursynth-$TERMUX_PKG_VERSION-cp$_pyv-abi3-android_$TERMUX_ARCH.whl"
 	pip install --no-deps --prefix="$TERMUX_PREFIX" --force-reinstall "$TERMUX_PKG_SRCDIR/dist/$_whl"
 }
+

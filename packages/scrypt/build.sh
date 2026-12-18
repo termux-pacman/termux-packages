@@ -12,3 +12,4 @@ TERMUX_PKG_DEPENDS="openssl"
 termux_step_pre_configure() {
 	sed -i '/# Detect specific ARM features/,$d' $TERMUX_PKG_SRCDIR/libcperciva/cpusupport/Build/cpusupport.sh
 }
+

@@ -7,3 +7,4 @@ TERMUX_PKG_SRCURL="https://github.com/jedisct1/minisign/archive/refs/tags/${TERM
 TERMUX_PKG_SHA256=7e3667e239d991f4741e2ad5471e789007fdd76bc753a20e9147c942ff47a6fb
 TERMUX_PKG_AUTO_UPDATE=true
 TERMUX_PKG_DEPENDS="libsodium"
+

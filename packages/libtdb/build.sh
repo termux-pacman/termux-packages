@@ -25,3 +25,4 @@ termux_step_configure() {
 		--host=$TERMUX_HOST_PLATFORM \
 		$TERMUX_PKG_EXTRA_CONFIGURE_ARGS
 }
+

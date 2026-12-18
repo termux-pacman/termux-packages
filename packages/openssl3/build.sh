@@ -73,3 +73,4 @@ termux_step_make_install() {
 	ln -sf ../tls/cert.pem "$TERMUX_PREFIX/etc/tls-3/cert.pem"
 	ln -sfn ../tls/certs "$TERMUX_PREFIX/etc/tls-3/certs"
 }
+

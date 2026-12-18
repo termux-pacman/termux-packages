@@ -26,3 +26,4 @@ termux_step_post_make_install() {
 	mkdir -p "$TERMUX_PREFIX/libexec/yosys"
 	mv "$TERMUX_PREFIX/bin/sn" "$TERMUX_PREFIX/libexec/yosys/sn"
 }
+

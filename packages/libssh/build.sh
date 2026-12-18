@@ -34,3 +34,4 @@ termux_step_post_get_source() {
 termux_step_pre_configure() {
 	CPPFLAGS+=" -D_GNU_SOURCE"
 }
+

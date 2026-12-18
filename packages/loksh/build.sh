@@ -31,3 +31,4 @@ termux_step_post_get_source() {
 
 	CFLAGS+=" -D__USE_GNU"
 }
+

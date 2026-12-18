@@ -33,3 +33,4 @@ termux_step_make_install() {
 	go run ./cmd/golangci-lint completion zsh  > "${TERMUX_PREFIX}/share/zsh/site-functions/_golangci-lint"
 	go run ./cmd/golangci-lint completion fish > "${TERMUX_PREFIX}/share/fish/vendor_completions.d/golangci-lint.fish"
 }
+

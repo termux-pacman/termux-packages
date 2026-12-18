@@ -42,3 +42,4 @@ lib/libixion-0.21.so
 		fi
 	done
 }
+

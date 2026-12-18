@@ -68,3 +68,4 @@ termux_step_make_install() {
 	chmod 755 "$TERMUX_PREFIX/bin/inshellisense"
 	ln -sf inshellisense "$TERMUX_PREFIX/bin/is"
 }
+

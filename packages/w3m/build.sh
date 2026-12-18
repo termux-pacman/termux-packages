@@ -46,3 +46,4 @@ termux_step_host_build() {
 	# use the host-built `mktable`
 	ln -v -sft "$TERMUX_PKG_SRCDIR" "$PWD/mktable"
 }
+

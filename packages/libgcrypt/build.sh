@@ -50,3 +50,4 @@ termux_step_pre_configure() {
 	# https://github.com/termux/termux-packages/issues/18810
 	LDFLAGS+=" -Wl,--undefined-version"
 }
+

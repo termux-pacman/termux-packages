@@ -20,3 +20,4 @@ TERMUX_PKG_EXTRA_CONFIGURE_ARGS="
 termux_step_pre_configure() {
 	sed -i.orig "s:endpwent ::g" "$TERMUX_PKG_SRCDIR/configure"
 }
+

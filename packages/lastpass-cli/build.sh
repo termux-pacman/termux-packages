@@ -20,3 +20,4 @@ termux_step_post_make_install() {
 	install -Dm600 "$TERMUX_PKG_SRCDIR"/contrib/completions-lpass.fish \
 		"$TERMUX_PREFIX"/share/fish/vendor_completions.d/lpass.fish
 }
+

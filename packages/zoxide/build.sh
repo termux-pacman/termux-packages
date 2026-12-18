@@ -20,3 +20,4 @@ termux_step_post_make_install() {
 	install -Dm644 contrib/completions/zoxide.elv "$TERMUX_PREFIX"/share/elvish/lib/zoxide.elv
 	install -Dm644 man/man1/*.1 -t "$TERMUX_PREFIX"/share/man/man1/
 }
+
