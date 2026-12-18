@@ -20,4 +20,3 @@ termux_step_make() {
 termux_step_make_install() {
 	termux-tree-sitter install
 }
-
