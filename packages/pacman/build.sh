@@ -56,4 +56,3 @@ termux_step_create_debscripts() {
 		echo "pacman-db-upgrade" >> postinst
 	fi
 }
-
