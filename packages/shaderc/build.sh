@@ -42,4 +42,3 @@ termux_step_post_make_install() {
 	ln -sfrT "$TERMUX__PREFIX__LIB_DIR/libshaderc_shared.so" \
 		"$TERMUX__PREFIX__LIB_DIR/libshaderc.so"
 }
-
