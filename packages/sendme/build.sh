@@ -45,4 +45,3 @@ termux_step_pre_configure() {
 		netdev = { path = "./vendor/netdev" }
 	EOF
 }
-
