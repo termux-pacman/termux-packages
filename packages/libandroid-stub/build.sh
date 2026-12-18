@@ -39,4 +39,3 @@ termux_step_make() {
 			-ltermux-platform-ns
 	done
 }
-
