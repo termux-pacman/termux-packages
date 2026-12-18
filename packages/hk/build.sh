@@ -79,4 +79,3 @@ termux_step_post_make_install() {
 		cargo run --bin hk -- completion zsh > "${TERMUX_PREFIX}/share/zsh/site-functions/_${TERMUX_PKG_NAME}"
 	)
 }
-
