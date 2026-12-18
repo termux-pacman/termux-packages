@@ -23,4 +23,3 @@ gl_cv_func_realloc_0_nonnull=yes
 termux_step_pre_configure() {
 	CXXFLAGS+=" -DNO_INLINE_GETPASS=1"
 }
-
