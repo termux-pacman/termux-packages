@@ -36,4 +36,3 @@ termux_step_create_debscripts() {
 	mkdir -p "${TERMUX_PREFIX}/opt/tomcat/logs" "${TERMUX_PREFIX}/opt/tomcat/work"
 	EOF
 }
-
