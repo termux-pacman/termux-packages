@@ -40,4 +40,3 @@ termux_step_post_massage() {
 		ln -sf libmp3lame.so libmp3lame.so.0
 	fi
 }
-
