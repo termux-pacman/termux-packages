@@ -21,4 +21,3 @@ share/man/man1/lrz.1.gz
 termux_step_pre_configure() {
 	autoreconf -fi
 }
-
