@@ -7,4 +7,3 @@ TERMUX_PKG_SRCURL="https://xorg.freedesktop.org/releases/individual/lib/libpciac
 TERMUX_PKG_SHA256=4fe577ca49bc019a6a7d2250ce17c1b9be50d8e3035959dd51f8c2cf900ebe49
 TERMUX_PKG_DEPENDS="zlib"
 TERMUX_PKG_AUTO_UPDATE=true
-
