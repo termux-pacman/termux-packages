@@ -47,4 +47,3 @@ termux_step_make_install() {
 		install -Dm600 man8/$tool.8 $TERMUX_PREFIX/share/man/man8/$tool.8
 	done
 }
-
