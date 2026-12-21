@@ -43,3 +43,4 @@ termux_step_pre_configure() {
 	sed -e 's|$<TARGET_FILE:generate-symbolic-dark>|'"$TERMUX_PKG_HOSTBUILD_DIR"'/generate-symbolic-dark|' -i icons/CMakeLists.txt
 	sed -e 's|$<TARGET_FILE:qrcAlias> -o|'"$TERMUX_PKG_HOSTBUILD_DIR"'/qrcAlias -o|' -i icons/CMakeLists.txt
 }
+

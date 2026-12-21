@@ -11,3 +11,4 @@ TERMUX_PKG_DEPENDS="libc++, libolm, openssl, qt6-qtbase, qtkeychain"
 TERMUX_PKG_EXTRA_CONFIGURE_ARGS="
 -DCMAKE_SYSTEM_NAME=Linux
 "
+
