@@ -41,4 +41,3 @@ termux_step_make_install() {
 		--no-postinstall \
 		--no-compile
 }
-
