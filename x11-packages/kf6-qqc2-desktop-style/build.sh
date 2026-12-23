@@ -20,4 +20,3 @@ termux_step_post_massage() {
 		termux_error_exit "'$TERMUX_PKG_NAME' is malformed, '$file' must exist!"
 	fi
 }
-
