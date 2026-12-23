@@ -23,6 +23,9 @@ on:
       enable-auto-check-rebuild-root:
         type: boolean
         default: true
+      create-issue-of-failed-auto-rebuild:
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.ref_name }}-${{ github.workflow }}
@@ -317,8 +320,13 @@ jobs:
         for i in $(cat ../REBUILD-LIST-BUILD); do
           # It is necessary to create an issue because the package has
           # a compilation error even after recompilation.
+          CREATE_ISSUE="true"
+          if [ "${GITHUB_EVENT}" = "workflow_dispatch" ]; then
+            CREATE_ISSUE="${{ github.event.inputs.create-issue-of-failed-auto-rebuild }}"
+          fi
           pkgdir="$(dirname ${i})"
-          if [[ "$(git log -n 1 --format=%B -- "${i}")" = "rebuild(${pkgdir}): auto check by @termux-pacman-bot" && \
+          if [[ "${CREATE_ISSUE}" = "true" && \
+            "$(git log -n 1 --format=%B -- "${i}")" = "rebuild(${pkgdir}): auto check by @termux-pacman-bot" && \
             "$(git log -n 1 --format=%an -- "${i}")" = "termux-pacman-bot" && \
             "$(git log -n 1 --format=%ae -- "${i}")" = "termux-pacman-bot@outlook.com" ]]; then
             if ! jq -r '.[] | "\(.user.login) \("/") \(.state) \("/") \(.title)"' ../LIST-ISSUES | grep -q "^termux-pacman-bot / open / \[AUTO-CHECK\]:.*${pkgdir}$"; then
