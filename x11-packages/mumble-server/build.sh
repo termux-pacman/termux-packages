@@ -48,3 +48,4 @@ termux_step_post_massage() {
 	rm -f lib/cmake/protobuf/protobuf-generate.cmake
 	find . -type d -empty -delete
 }
+

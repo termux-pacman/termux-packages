@@ -69,3 +69,4 @@ termux_step_pre_configure() {
 	export LD_LIBRARY_PATH=$TERMUX_PKG_HOSTBUILD_DIR/prefix/lib
 	autoreconf -fi
 }
+

@@ -34,3 +34,4 @@ termux_step_post_make_install() {
 	chmod 700 "$TERMUX_PREFIX/var/service/tx11-xfce4/run"
 	touch "$TERMUX_PREFIX/var/service/tx11-xfce4/down"
 }
+

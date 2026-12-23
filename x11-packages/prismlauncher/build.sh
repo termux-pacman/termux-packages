@@ -64,3 +64,4 @@ termux_step_create_debscripts() {
 		"${TERMUX_PKG_BUILDER_DIR}/postinst.sh" > postinst
 	chmod u+x postinst
 }
+
