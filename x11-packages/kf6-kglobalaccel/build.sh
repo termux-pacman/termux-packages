@@ -23,4 +23,3 @@ Name=org.kde.kglobalaccel
 Exec=$PREFIX/lib/libexec/kglobalacceld
 EOF
 }
-
