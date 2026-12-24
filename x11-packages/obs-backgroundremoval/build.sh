@@ -24,4 +24,3 @@ termux_step_pre_configure() {
 		TERMUX_PKG_EXTRA_CONFIGURE_ARGS+=" -Donnxruntime_USE_XNNPACK=OFF"
 	fi
 }
-
