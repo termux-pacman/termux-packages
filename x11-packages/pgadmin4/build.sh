@@ -116,4 +116,3 @@ termux_step_make_install() {
 	StartupWMClass=pgadmin4
 	DESKTOP
 }
-

@@ -31,4 +31,3 @@ termux_step_post_make_install() {
 	EOF
 	chmod 0700 "${TERMUX_PREFIX}/bin/showmethekey-gtk"
 }
-
