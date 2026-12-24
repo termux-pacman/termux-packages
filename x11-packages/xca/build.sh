@@ -35,4 +35,3 @@ termux_step_pre_configure() {
 		export PATH="$PATH:$TERMUX_PKG_HOSTBUILD_DIR"
 	fi
 }
-
