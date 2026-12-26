@@ -44,3 +44,4 @@ termux_step_pre_configure() {
 	CPPFLAGS+=" -fcommon -fPIC -I${TERMUX_PREFIX}/include/libdrm"
 	LDFLAGS+=" -landroid-shmem"
 }
+
