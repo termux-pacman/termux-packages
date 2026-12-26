@@ -2,9 +2,9 @@ TERMUX_PKG_HOMEPAGE=https://ohmyposh.dev
 TERMUX_PKG_DESCRIPTION="A prompt theme engine for any shell."
 TERMUX_PKG_LICENSE="MIT"
 TERMUX_PKG_MAINTAINER="@termux"
-TERMUX_PKG_VERSION="33.5.1"
+TERMUX_PKG_VERSION="33.6.1"
 TERMUX_PKG_SRCURL="https://github.com/JanDeDobbeleer/oh-my-posh/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz"
-TERMUX_PKG_SHA256=9b87bb3012a770d4ee2248d33cc9407b8851e15a85121e3d269be5c7ace87aa8
+TERMUX_PKG_SHA256=81f57901a729ebfda11f769ebb9c929c360a58c5e9ebed3ffc7f260c0f71977c
 TERMUX_PKG_AUTO_UPDATE=true
 
 termux_step_pre_configure() {
