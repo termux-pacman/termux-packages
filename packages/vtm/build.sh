@@ -13,4 +13,3 @@ termux_step_pre_configure() {
 	CXXFLAGS+=" -pthread"
 	export STB_INCLUDE_DIR="$TERMUX__PREFIX__INCLUDE_DIR/stb"
 }
-
