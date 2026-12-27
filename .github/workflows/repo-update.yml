@@ -317,13 +317,13 @@ jobs:
         # Recompile packages if necessary
         info "Rebuild packages"
         listchanged=""
+        CREATE_ISSUE="true"
+        if [ "${GITHUB_EVENT}" = "workflow_dispatch" ]; then
+          CREATE_ISSUE="${{ github.event.inputs.create-issue-of-failed-auto-rebuild }}"
+        fi
         for i in $(cat ../REBUILD-LIST-BUILD); do
           # It is necessary to create an issue because the package has
           # a compilation error even after recompilation.
-          CREATE_ISSUE="true"
-          if [ "${GITHUB_EVENT}" = "workflow_dispatch" ]; then
-            CREATE_ISSUE="${{ github.event.inputs.create-issue-of-failed-auto-rebuild }}"
-          fi
           pkgdir="$(dirname ${i})"
           if [[ "${CREATE_ISSUE}" = "true" && \
             "$(git log -n 1 --format=%B -- "${i}")" = "rebuild(${pkgdir}): auto check by @termux-pacman-bot" && \
