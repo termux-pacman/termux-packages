@@ -8,4 +8,3 @@ TERMUX_PKG_SRCURL="https://github.com/rofl0r/microsocks/archive/refs/tags/v${TER
 TERMUX_PKG_SHA256=939d1851a18a4c03f3cc5c92ff7a50eaf045da7814764b4cb9e26921db15abc8
 TERMUX_PKG_AUTO_UPDATE=true
 TERMUX_PKG_BUILD_IN_SRC=true
-
