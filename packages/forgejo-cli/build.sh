@@ -90,3 +90,4 @@ termux_step_post_make_install() {
 		cargo run -- completion fish > "${TERMUX_PREFIX}/share/fish/vendor_completions.d/fj.fish"
 	)
 }
+

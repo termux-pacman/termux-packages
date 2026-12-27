@@ -33,3 +33,4 @@ termux_step_make_install() {
 		cargo run --bin dnglab-mangen -- "${TERMUX_PREFIX}/share/man/man1"
 	)
 }
+

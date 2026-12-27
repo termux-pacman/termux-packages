@@ -57,3 +57,4 @@ termux_step_make_install() {
 		"target/${CARGO_TARGET_NAME}/release/tuicr" \
 		"${TERMUX_PREFIX}/bin/tuicr"
 }
+

@@ -51,3 +51,4 @@ termux_step_create_debscripts() {
 		delta --generate-completion fish > ${TERMUX_PREFIX}/share/fish/vendor_completions.d/delta.fish
 	EOF
 }
+
