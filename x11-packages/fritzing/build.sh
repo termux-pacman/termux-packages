@@ -21,4 +21,3 @@ termux_step_configure() {
 		-spec "${TERMUX_PREFIX}/lib/qt/mkspecs/termux-cross" \
 		${TERMUX_PKG_EXTRA_CONFIGURE_ARGS}
 }
-
