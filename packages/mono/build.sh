@@ -57,3 +57,4 @@ termux_step_post_make_install() {
 	# Strip off SOVERSION suffix for shared libraries.
 	sed -i -E 's/\.so\.[0-9]+/.so/g' $TERMUX_PREFIX/etc/mono/config
 }
+
